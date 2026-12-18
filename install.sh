@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install (or update) the AI review kit into a target repository.
-#   ./install.sh [--force-workflow] <target-repo-dir>
+#   ./install.sh [--force-workflow] [--with-local-review-skill] <target-repo-dir>
 # Copies review/, agent/, config/ into <target>/.github/ai-review/ (replacing it) and
 # templates/ai-review.yml to <target>/.github/workflows/ai-review.yml if that file does
 # not exist yet (or always with --force-workflow). An existing workflow is kept, except
@@ -9,15 +9,17 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [--force-workflow] <target-repo-dir>" >&2
+  echo "usage: $0 [--force-workflow] [--with-local-review-skill] <target-repo-dir>" >&2
   exit 2
 }
 
 force_workflow=0
+with_local_skill=0
 target=""
 for arg in "$@"; do
   case "$arg" in
     --force-workflow) force_workflow=1 ;;
+    --with-local-review-skill) with_local_skill=1 ;;
     -h|--help) usage ;;
     -*) echo "unknown option: $arg" >&2; usage ;;
     *) [[ -z "$target" ]] || usage; target="$arg" ;;
@@ -64,6 +66,20 @@ target="$(cd "$target" && pwd)"
 [[ "$target" != "$kit_src" ]] || { echo "error: target is the kit repository itself" >&2; exit 1; }
 kit_dst="$target/.github/ai-review"
 workflow_dst="$target/.github/workflows/ai-review.yml"
+skill_src="$kit_src/templates/skills/pre-push-review/SKILL.md"
+skill_dst="$target/.claude/skills/pre-push-review/SKILL.md"
+if (( with_local_skill )); then
+  for dir in "$target/.claude" "$target/.claude/skills" "$target/.claude/skills/pre-push-review"; do
+    if [[ -L "$dir" || ( -e "$dir" && ! -d "$dir" ) ]]; then
+      echo "error: invalid local skill directory: $dir" >&2
+      exit 1
+    fi
+  done
+  if [[ -L "$skill_dst" ]] || { [[ -e "$skill_dst" ]] && ! cmp -s "$skill_src" "$skill_dst"; }; then
+    echo "error: existing $skill_dst differs; compare with $skill_src and move it aside before updating" >&2
+    exit 1
+  fi
+fi
 
 version="$(git -C "$kit_src" rev-parse HEAD 2>/dev/null || echo unknown)"
 if [[ "$version" != unknown ]] && [[ -n "$(git -C "$kit_src" status --porcelain -- review agent config templates 2>/dev/null)" ]]; then
@@ -120,6 +136,15 @@ else
   mkdir -p "$(dirname "$workflow_dst")"
   cp "$kit_src/templates/ai-review.yml" "$workflow_dst"
   echo "wrote $workflow_dst"
+fi
+
+if (( with_local_skill )); then
+  mkdir -p "$(dirname "$skill_dst")"
+  if [[ ! -e "$skill_dst" ]]; then
+    cp "$skill_src" "$skill_dst"
+  fi
+  echo "installed local review skill -> $skill_dst"
+  echo "commit .claude/skills/pre-push-review/SKILL.md too; developers can use /pre-push-review <target-ref>"
 fi
 
 cat <<NEXT

@@ -54,6 +54,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="config override (repeatable)")
     p.add_argument("--out-dir", help="work dir (default $RUNNER_TEMP/ai-review)")
     p.add_argument("--state-file", help="dry-run: previous State JSON")
+    p.add_argument("--pr-title", help="dry-run: planned PR title")
+    p.add_argument("--pr-description", help="dry-run: planned PR description")
     return p
 
 
@@ -67,7 +69,8 @@ def _missing(args, env) -> List[str]:
 def _inputs(args, env):
     """Return (gh, base, head, title, description, prev)."""
     if args.dry_run:
-        return None, args.base, args.head, "", "", cu.read_state_file(args.state_file)
+        return (None, args.base, args.head, args.pr_title or "", args.pr_description or "",
+                cu.read_state_file(args.state_file))
     gh = GitHub(env["GITHUB_API_URL"], env["AI_REVIEW_BOT_PAT"], env["GITHUB_REPOSITORY"], args.pr)
     pr = gh.get_pr()
     base, head = args.base or pr["base"]["sha"], args.head or pr["head"]["sha"]

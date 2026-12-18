@@ -324,6 +324,74 @@ new head. GitHub body length limits may shorten the list, with the omitted count
 and artifact reference shown. In an already installed workflow, add
 ${{ runner.temp }}/ai-review/**/open-issues.json to the artifact path list.
 
+### Developer pre-push review (Claude Code Skill)
+
+Teams can opt in to a project Skill when installing or updating the kit:
+
+```bash
+./install.sh --with-local-review-skill /path/to/target-repo
+```
+
+Commit the installed kit and `.claude/skills/pre-push-review/SKILL.md` in the
+target repository. The default installation does not change `.claude/`; an
+existing different Skill is never silently overwritten (compare it against the
+template before updating). In a developer's Claude Code session:
+
+```
+/pre-push-review origin/main
+```
+
+Use the actual PR target ref (e.g. `origin/master`), not the feature branch's
+upstream. Fetch the target separately if necessary, commit the intended changes
+locally, and run the review before pushing. No automatic fetch, commit, push,
+GitHub posting or bot PAT is involved. The Skill runs the **same** CLI, chunk
+splitting, large-diff quality policy (shadow/enforce/off), verdict and whole
+remaining-issue ledger as CI, in a separate isolated `claude -p` process,
+not as an ad hoc review in the interactive conversation. Developers without
+Claude Code Skills can run the same entry point directly:
+
+```bash
+cd /path/to/target-repo/.github/ai-review
+python3 -E -s -B -m review.local --repo ../.. --base origin/main
+```
+
+Configure the approved internal endpoint credentials in the developer's shell
+(`AI_REVIEW_LLM_BASE_URL` and `AI_REVIEW_LLM_API_KEY`). If neither is set, the
+wrapper accepts a complete `ANTHROPIC_BASE_URL` and
+`ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` pair from that shell. It does not
+read personal settings or attempt public API login. Do not expose credentials
+in prompts, commands or committed files. Match the CI model (`AI_REVIEW_MODEL`),
+config and any `--set key=value` overrides explicitly. Use `--pr-title` and
+`--pr-description` to supply planned PR metadata.
+
+Each execution defaults to a full PR diff review using pinned base and HEAD SHAs.
+It requires a clean committed checkout and checks again at completion. After
+committing a fix, pass `--previous-run /path/to/ai-review-...` (the earlier
+output directory) to reuse the prior ledger and review incrementally. Reuse
+requires the same checkout, base SHA, review policy/model/metadata, and an
+ancestor HEAD. The server's existing PR state and human waivers are not fetched.
+An unchanged/skipped incremental run has no fresh approval; run a full review
+if a new verdict is needed.
+
+The wrapper keeps private per-run output directories outside the checkout and
+prints a `LOCAL_REVIEW_RESULT` JSON record with the exact reviewed commit,
+verdict and artifact location. Read `open-issues.json` for all known remaining
+issues and `review.json` for the CI-style review. Artifacts include source and
+review logs; keep them internal and remove them when no longer needed.
+
+| Local wrapper exit | Meaning |
+|---|---|
+| 0 | Fresh `APPROVE`; may still have nonblocking findings |
+| 3 | `REQUEST_CHANGES`; fix blockers and rerun |
+| 4 | `COMMENT` or no valid fresh result; not approval |
+| 1 | Review engine failed |
+| 2 | Preflight/configuration error |
+
+Local and server reviews may differ because the model is nondeterministic,
+the server's previous state/waivers or PR metadata can differ, and the target
+or head may advance. Local review is advisory; CI remains the authoritative
+merge check. Avoid changing the checkout or target ref during a run.
+
 ## 7. Interfaces
 
 These are useful when wiring the kit into other automation.
@@ -333,6 +401,7 @@ These are useful when wiring the kit into other automation.
 python3 -E -s -m review --repo <checkout> --pr <n>                     # online: read state, post
 python3 -E -s -m review --dry-run --repo <checkout> --base <sha> --head <sha> \
         [--state-file prev.json] [--out-dir dir]                       # local: post nothing
+        [--pr-title title] [--pr-description description]
         [--config extra.json] [--set key=<json> ...]
 ```
 - **Environment, both modes:** `AI_REVIEW_LLM_BASE_URL`, `AI_REVIEW_LLM_API_KEY`, and
