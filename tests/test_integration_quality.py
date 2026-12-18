@@ -9,6 +9,18 @@ CALLER = "int call(int *p, int n) {\n  if (n < 2) return 0;\n  return k(p);\n}\n
 BUG = "int *p = nullptr;\nint bad = *p;\n"
 
 
+def audit_rows(stdout):
+    """Recover the exact machine-readable rows from mixed runner output."""
+    candidates = [json.loads(line.split("quality-audit candidate ", 1)[1])
+                  for line in stdout.splitlines()
+                  if line.startswith("[main] quality-audit candidate ")]
+    summaries = [json.loads(line.split("quality-audit summary ", 1)[1])
+                 for line in stdout.splitlines()
+                 if line.startswith("[main] quality-audit summary ")]
+    assert len(summaries) == 1, summaries
+    return candidates, summaries[0]
+
+
 class QualityIntegrationTest(IntegrationBase):
     def _prepare(self, bug=False):
         files = {"src/caller.cu": CALLER}
@@ -32,6 +44,21 @@ class QualityIntegrationTest(IntegrationBase):
         self.assertEqual(posted["event"], "REQUEST_CHANGES")
         self.assertEqual([x["path"] for x in posted["comments"]], ["src/bug.cu"])
         self.assertEqual(audit["suppressed"], 2)
+        rows, summary = audit_rows(self.stdout)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(summary["suppressed"], 2)
+        self.assertEqual(summary["kept"], 1)
+        self.assertEqual(summary["received"], 3)
+        self.assertEqual(summary["levels"]["refuted"], 1)
+        self.assertEqual(summary["levels"]["speculative"], 1)
+        self.assertEqual(summary["levels"]["confirmed"], 1)
+        for row, original in zip(rows, audit["decisions"]):
+            self.assertEqual(row["id"], original["id"])
+            self.assertEqual(row["finding"], original["finding"])
+            self.assertEqual(row["verification"]["reason"], original["verification"]["reason"])
+            self.assertEqual(row["suppressed"], original["suppressed"])
+            self.assertEqual(row["head"], self.gh.head)
+        self.assertIn("실행 로그 quality-audit", posted["body"])
         self.assertEqual([x["file"] for x in parse_state(posted["body"])["issues"]], ["src/bug.cu"])
         calls = self.fake_calls()
         agents = [(c["argv"][c["argv"].index("--agent") + 1], c) for c in calls]
@@ -49,6 +76,11 @@ class QualityIntegrationTest(IntegrationBase):
         self.assertEqual(self.gh.posted[-1]["event"], "REQUEST_CHANGES")
         self.assertEqual(audit["would_suppress"], 2)
         self.assertEqual(audit["suppressed"], 0)
+        rows, summary = audit_rows(self.stdout)
+        self.assertEqual(summary["would_suppress"], 2)
+        self.assertEqual(summary["suppressed"], 0)
+        self.assertEqual(summary["outcomes"], {"kept_shadow": 2})
+        self.assertTrue(all(not row["suppressed"] for row in rows))
 
     def test_false_positive_only_approves(self):
         self._prepare()
@@ -63,6 +95,11 @@ class QualityIntegrationTest(IntegrationBase):
         audit = self._run("quality_forged")
         self.assertEqual(self.gh.posted[-1]["event"], "REQUEST_CHANGES")
         self.assertEqual(audit["suppressed"], 1)
+        rows, summary = audit_rows(self.stdout)
+        row = next(r for r in rows if r["finding"]["file"] == "src/k.cu")
+        self.assertEqual(row["verification"]["level"], "refuted")
+        self.assertEqual(row["outcome"], "kept_refutation_evidence_not_validated")
+        self.assertEqual(summary["suppressed"], 1)
 
     def test_verifier_failure_keeps_original_findings(self):
         self._prepare()
@@ -70,3 +107,22 @@ class QualityIntegrationTest(IntegrationBase):
         self.assertEqual(self.gh.posted[-1]["event"], "REQUEST_CHANGES")
         self.assertEqual(audit["suppressed"], 0)
         self.assertTrue(all(d["disposition"] == "keep_unverified" for d in audit["decisions"]))
+        rows, summary = audit_rows(self.stdout)
+        self.assertEqual(summary["levels"]["missing"], len(audit["decisions"]))
+        self.assertEqual(summary["received"], 0)
+        self.assertEqual(len(rows), len(audit["decisions"]))
+        self.assertTrue(all(r["verification"] is None and not r["suppressed"] for r in rows))
+
+    def test_candidates_over_budget_are_also_logged(self):
+        self._prepare(bug=True)
+        self.assertEqual(self.run_main("quality", "--repo", self.R, "--pr", "1",
+                                       "--set", "quality_min_changed_lines=1",
+                                       "--set", "quality_mode=enforce",
+                                       "--set", "quality_max_candidates=1",
+                                       "--set", "chunk_max_tokens=90"), 0)
+        rows, summary = audit_rows(self.stdout)
+        self.assertEqual(summary["candidates"], 3)
+        self.assertEqual(summary["received"], 1)
+        self.assertEqual(summary["levels"]["missing"], 2)
+        self.assertEqual(summary["suppressed"], 0)
+        self.assertEqual(len(rows), 3)

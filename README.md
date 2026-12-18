@@ -296,9 +296,33 @@ model calls on small or unchanged PRs. Rule/prompt tightening applies to all PRs
 (including `off`); `shadow` only disables filtering, not the new context analysis.
 
 The default is shadow. For initial evaluation, keep `--set quality_mode=shadow`
-and compare with the previous version on representative PRs. In Actions, read
-`quality.json` for the original candidate, level, reason, quoted code and exact
-suppression decision, or the context/verify stream logs for tool activity.
+and compare with the previous version on representative PRs.
+
+**Audit without artifact upload.** When quality verification is active, the Review
+step (also local dry-run and pre-push review) always emits one
+`[main] quality-audit candidate <JSON>` log line per eligible candidate,
+including candidates that could not be verified or exceeded the verification
+budget. Each contains the pinned head, candidate ID, original normalized finding
+(including detail and suggestion), verifier level and reason, evidence file/line
+references, policy disposition, and actual suppression outcome. A final
+`[main] quality-audit summary <JSON>` counts all candidates, received decisions,
+proposed and applied suppressions, kept candidates, verifier levels (including
+missing decisions), and policy outcomes. Shadow proposals, invalid refutation
+evidence, high-risk speculation and artifact-write rollback are distinguishable
+from actual suppressions. The audit is emitted after any rollback, before the
+final aggregate verdict; kept candidates may still be deduplicated by the ledger.
+
+These lines are ordinary review logs and require neither a workflow change nor
+artifact upload support. Search for `quality-audit` in the Actions Review step.
+There is no additional model call or 120-character stream-log truncation. Model
+text is escaped as single-line JSON, not interpreted as workflow instructions.
+The log intentionally omits raw prompts, context samples and exact evidence
+quotes; finding text and verification reasons may nevertheless contain source
+snippets. Restrict access and retention as for other internal review logs.
+Platform log retention/size limits still apply.
+
+Where artifacts are supported, read `quality.json` for the full audit including
+quoted code, and the context/verify stream logs for tool activity.
 For an existing installed workflow, add
 `${{ runner.temp }}/ai-review/quality.json` to its artifact path list (the new
 template already includes it). Do not overwrite local workflow customization.
