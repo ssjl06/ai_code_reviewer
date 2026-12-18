@@ -25,6 +25,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(c["block_severities"], ["critical", "major"])
         self.assertEqual(c["block_confidence"], 80)
         self.assertEqual(c["min_confidence"], 50)
+        self.assertEqual((c["quality_mode"], c["quality_min_changed_lines"]), ("shadow", 1000))
         self.assertEqual(c["exclude_globs"], [
             "vendor/**", "third_party/**", "**/*.lock", "**/package-lock.json",
             "**/*.min.js", "**/*.pb.go", "**/*_pb2.py", ".github/ai-review/**",

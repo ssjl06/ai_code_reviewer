@@ -57,6 +57,7 @@ def load_config(
         overrides = _drop_retired(overrides)
         _check_known(config, overrides)
         config.update(overrides)
+    _validate_quality(config)
     return _fit_turns(config)
 
 
@@ -68,3 +69,18 @@ def _fit_turns(config: Dict[str, Any]) -> Dict[str, Any]:
               % (config["max_turns"], TURN_MARGIN, need), file=sys.stderr, flush=True)
         config["max_turns"] = need
     return config
+
+
+def _validate_quality(cfg: Dict[str, Any]) -> None:
+    if cfg["quality_mode"] not in ("off", "shadow", "enforce"):
+        raise ValueError("quality_mode must be off, shadow or enforce")
+    limits = {"quality_min_changed_lines": (1, 10000000),
+              "quality_context_chars": (1000, 30000),
+              "quality_session_s": (1, 1800),
+              "quality_explore_budget": (1, 50),
+              "quality_verify_budget_s": (0, 3600),
+              "quality_max_candidates": (1, 256),
+              "quality_batch_size": (1, 16)}
+    for k, (lo, hi) in limits.items():
+        if type(cfg[k]) is not int or not lo <= cfg[k] <= hi:
+            raise ValueError("%s must be an integer in [%d, %d]" % (k, lo, hi))

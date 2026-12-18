@@ -109,6 +109,24 @@ class IntegrationTest(IntegrationBase):
         self.assertEqual(len(self.gh.posted), 2)
         self.assertIn("새로 리뷰할 변경 없음 — 리뷰를 건너뜀", self.stdout)
 
+    def test_incremental_no_new_findings_still_reports_old_blocker(self):
+        self.assertEqual(self.run_main("blocking", "--repo", self.R, "--pr", "1"), 0)
+        fid = parse_state(self.gh.posted[-1]["body"])["issues"][0]["id"]
+        self.gh.head = self.add_commit({"src/u.cu": LINE_ONLY_IN_C1 + "\nint next = 1;\n"})
+        self.assertEqual(self.run_main("silent", "--repo", self.R, "--pr", "1"), 0)
+        second = self.gh.posted[-1]
+        self.assertEqual(second["event"], "REQUEST_CHANGES")
+        self.assertEqual(second["comments"], [])
+        self.assertIn("잔여 이슈: 1건", second["body"])
+        self.assertIn("이번 신규 0 · 기존 미해결 1", second["body"])
+        self.assertIn("| 중대 | 1 | 0 | 1 | 0 |", second["body"])
+        self.assertIn(fid, second["body"].split("<!-- ai-review-state")[0])
+        with open(os.path.join(self.tmp, "ai-review", "open-issues.json"), encoding="utf-8") as f:
+            snapshot = json.load(f)
+        self.assertEqual(snapshot["counts"]["remaining"], 1)
+        self.assertEqual(snapshot["counts"]["new"], 0)
+        self.assertEqual(snapshot["issues"][0]["id"], fid)
+
     def test_inline_comment_has_issue_marker(self):
         self.assertEqual(self.run_main("blocking", "--repo", self.R, "--pr", "1"), 0)
         posted = self.gh.posted[-1]

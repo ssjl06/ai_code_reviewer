@@ -64,6 +64,8 @@ class StaleStateTest(MentionBase):
         last = self.gh.posted[-1]
         self.assertEqual(len(parse_state(last["body"])["m"]["n"]), 1)
         self.assertEqual(last["event"], "REQUEST_CHANGES")
+        self.assertIn("머지 차단 1건", last["body"])
+        self.assertIn("기존 확인 필요 2", last["body"])
 
 
 class FullLedgerTest(MentionBase):

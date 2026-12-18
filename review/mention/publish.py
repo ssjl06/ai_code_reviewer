@@ -5,6 +5,7 @@ import time
 from typing import Optional
 
 from review import scope as sc
+from review import report
 from review.github_api import GitHubError, PostUnknown, retry_post
 from review.mention import body
 from review.mention.ledger import apply_changes, ledger_event, marker_state
@@ -92,12 +93,13 @@ def _draft(ph, m: dict, out: dict, plan: dict, new: dict, effect: dict,
     findings = [f for f in plan["findings"] if f["id"] in effect["n"]]
     comments = [{"path": f["file"], "line": f["line"], "side": "RIGHT",
                  "body": body.inline_body(f)} for f in findings]
+    issues = report.from_state(new, effect["n"], current, effect["up"])
     text, fallback = body.mention_review(m["author"], m.get("url") or "", out["reply"], marker,
-                                         event, summary, tuple(findings))
+                                         event, summary, tuple(findings), issues=issues)
     fits = len(state_marker(marker)) <= MARKER_BUDGET and \
         max(len(text), len(fallback)) <= MAX_BODY
     return {"state": nst, "event": event, "text": text, "fallback": fallback,
-            "comments": comments, "fits": fits}
+            "comments": comments, "fits": fits, "issues": issues, "current": current}
 
 
 def mention_review(ph, n: int, m: dict, out: dict, plan: dict, new: dict, effect: dict,
@@ -137,6 +139,12 @@ def mention_review(ph, n: int, m: dict, out: dict, plan: dict, new: dict, effect
         _note(n, "언급 리뷰 게시 실패: %s" % e)
         return {"status": "failed", "summary": summary}
     ph.state = d["state"]
+    # The mention artifact is separate from the main review snapshot.
+    try:
+        report.write_snapshot(ph.paths["work"], ph.head, d["event"], d["issues"],
+                              mode="mention", ledger_head=ph.state["sha"], current=d["current"])
+    except OSError as e:
+        _note(n, "잔여 이슈 artifact 기록 실패: %s" % e)
     _note(n, "언급 리뷰 게시 완료: %s %s" % (d["event"],
                                        posted.get("html_url") or posted.get("url")))
     if d["event"] == "APPROVE" and not dismiss(ph, n):

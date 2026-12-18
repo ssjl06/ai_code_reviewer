@@ -119,13 +119,14 @@ class BodyTest(unittest.TestCase):
         self.assertIn("@\u200bsomeone 도", quote)
         self.assertEqual(parse_reply(t), "i:7")
 
-    def test_open_blocking_list_excludes_unclear(self):
+    def test_remaining_list_includes_unclear(self):
         st = state([rec(1, blocking=True), rec(2, blocking=True)])
         st["unclear"] = [rec(2)["id"]]
         body, _ = mention_review("kim", "u", "답", st, "REQUEST_CHANGES", "s")
-        listed = body.split("### 열린 차단 이슈\n", 1)[1].split("<!--", 1)[0]
+        listed = body.split("### 현재 잔여 이슈 목록\n", 1)[1].split("<!--", 1)[0]
         self.assertIn("`%s`" % rec(1)["id"], listed)
-        self.assertNotIn("`%s`" % rec(2)["id"], listed)
+        self.assertIn("`%s`" % rec(2)["id"], listed)
+        self.assertIn("기존 확인 필요 · 차단 여부 재확인", listed)
 
 
 if __name__ == "__main__":

@@ -5,12 +5,12 @@ import json
 import re
 
 from review.ledger import SEV_RANK
+from review import report
 
 MARKER = "ai-review-state"
 MAX_BODY = 60000
 _OPEN = "<!-- " + MARKER + " "
 _HEADS = {"APPROVE": "✅ 승인", "REQUEST_CHANGES": "❌ 변경 요청", "COMMENT": "💬 코멘트"}
-_PREV = {"resolved": "✅ 해결", "open": "⏳ 미해결", "unclear": "❔ 불명확"}
 _SEVS = ["critical", "major", "minor", "info"]
 _CUT = "\n\n(본문 길이 제한으로 일부 생략)"
 FOLDED_MAX = 20     # entries of the folded section
@@ -124,9 +124,10 @@ def _reason(review: dict) -> str:
         prev = [p for p in review.get("previous", [])
                 if p.get("blocking") and p.get("status") == "open"]
         blocking = [f for f in review["findings"] if f.get("blocking")] + prev
-        cnt = {s: sum(1 for f in blocking if f["severity"] == s) for s in ("critical", "major")}
-        text = "머지 차단 %d건 (%s %d, %s %d)" % (len(blocking), severity_label("critical"),
-                                               cnt["critical"], severity_label("major"), cnt["major"])
+        cnt = {s: sum(1 for f in blocking if f["severity"] == s) for s in _SEVS}
+        breakdown = ", ".join("%s %d" % (severity_label(s), cnt[s])
+                              for s in _SEVS if s in ("critical", "major") or cnt[s])
+        text = "머지 차단 %d건 (%s)" % (len(blocking), breakdown)
         return text + (" · 이전 미해결 %d건 포함" % len(prev) if prev else "")
     if review.get("failed_all"):
         return "AI 리뷰 실패"
@@ -147,13 +148,64 @@ def _reason(review: dict) -> str:
     return "차단 사유 없음"
 
 
+def remaining_summary(issues: list) -> str:
+    c = report.counts(issues)
+    rows = ["**현재 알려진 잔여 이슈: %d건** (이번 신규 %d · 기존 미해결 %d · 기존 확인 필요 %d)" %
+            (c["remaining"], c["new"], c["previous_open"], c["previous_unclear"]),
+            "", "| 심각도 | 잔여 전체 | 이번 신규 | 기존 미해결 | 기존 확인 필요 |",
+            "|---|---|---|---|---|"]
+    severities = _SEVS + ([None] if any(i.get("severity") not in _SEVS for i in issues) else [])
+    for sev in severities:
+        group = [i for i in issues if (i.get("severity") == sev if sev else i.get("severity") not in _SEVS)]
+        n = report.counts(group)
+        rows.append("| %s | %d | %d | %d | %d |" %
+                    (severity_label(sev) if sev else "미분류", n["remaining"], n["new"],
+                     n["previous_open"], n["previous_unclear"]))
+    if not issues:
+        rows.append("\n현재 장부에 남은 이슈 없음 (검토 범위 및 판정 근거 참조).")
+    return "\n".join(rows)
+
+
+_ACTIVE_HEAD = "### 현재 잔여 이슈 목록"
+
+
+def remaining_list(issues: list, budget=None) -> str:
+    """Fit whole issue rows, never silently omit rows or split them mid-entry."""
+    if not issues:
+        return ""
+    rows = []
+    for i in issues:
+        state = "신규" if i["source"] == "new" else (
+            "기존 확인 필요" if i["status"] == "unclear" else "기존 미해결")
+        flag = (" · 차단 여부 재확인" if i["status"] == "unclear" else " · 차단") if i.get("blocking") else ""
+        if i.get("needs_check"):
+            flag += " · 확인 필요"
+        title = " ".join((i.get("title") or "(제목 생략)").split())[:180]
+        row = "- [%s · %s%s] `%s` `%s:%s` %s" % (
+            severity_label(i.get("severity") or "미분류"), state, flag,
+            i.get("id", "-"), i.get("file", ""), i.get("line", "?"), title)
+        note = " ".join((i.get("note") or "").split())[:120]
+        if note:
+            row += " — " + note
+        rows.append(_safe(row))
+    result = _ACTIVE_HEAD
+    for n, row in enumerate(rows):
+        suffix = "\n외 %d건 (전체 목록: Actions artifact open-issues.json)" % (len(rows) - n)
+        tail = ("\n외 %d건 (전체 목록: Actions artifact open-issues.json)" %
+                (len(rows) - n - 1)) if n + 1 < len(rows) else ""
+        if budget is not None and len(result) + len(row) + len(tail) + 1 > budget:
+            return result + suffix if len(result) + len(suffix) <= budget else suffix.strip()
+        result += "\n" + row
+    return result
+
+
 def _head(review: dict) -> str:
-    rows = ["| 심각도 | 건수 |", "|---|---|"]
-    for s in _SEVS:
-        n = sum(1 for f in review["findings"] if f["severity"] == s)
-        rows.append("| %s | %d |" % (severity_label(s), n))
-    return "## 🤖 AI Code Review — %s\n**판정 근거:** %s\n\n%s" % (
-        _HEADS[review["event"]], _reason(review), "\n".join(rows))
+    head = "## 🤖 AI Code Review — %s\n**판정 근거:** %s\n\n%s" % (
+        _HEADS[review["event"]], _reason(review), remaining_summary(report.from_review(review)))
+    if (review.get("incomplete") or review.get("gaps") or review.get("cut")
+            or review.get("failed_all")):
+        head += "\n\n⚠️ 이번 검토에 미완료 또는 생략 범위가 있어 추가 이슈가 남아 있을 수 있습니다."
+    return head
 
 
 def _cause_label(error: str) -> str:
@@ -189,12 +241,17 @@ def _sections(review: dict, body_only: list, meta: dict, state: dict = None,
     secs = []
     prev = review.get("previous") or []
     if prev:
-        lines = ["- %s `%s:%s` %s%s" % (_PREV.get(p.get("status"), "❔ 불명확"), p["file"], p["line"],
-                                       p["title"] or "(제목 생략)", " — " + p["note"] if p.get("note") else "")
-                 for p in prev]
-        if short_prev:
-            lines = ["외 %d건" % len(prev)]
-        secs.append(_PREV_HEAD + "\n" + "\n".join(lines or ["- 없음"]))
+        n = report.counts(report.from_review(dict(findings=[], previous=prev)))
+        resolved = [p for p in prev if p.get("status") == "resolved"]
+        lines = ["해결 %d건 · 미해결 %d건 · 확인 필요 %d건" %
+                 (len(resolved), n["previous_open"], n["previous_unclear"])]
+        if short_prev and resolved:
+            lines.append("외 %d건 (해결 목록 생략)" % len(resolved))
+        elif not short_prev:
+            lines += ["- ✅ 해결 `%s:%s` %s%s" % (p["file"], p["line"],
+                       p.get("title") or "(제목 생략)", " — " + p["note"] if p.get("note") else "")
+                      for p in resolved]
+        secs.append(_PREV_HEAD + "\n" + "\n".join(lines))
     if review.get("waived_now"):
         secs.append("면제 %d건" % review["waived_now"])
     plain = [d for d in review.get("duplicates") or [] if not d.get("folded")]
@@ -206,16 +263,19 @@ def _sections(review: dict, body_only: list, meta: dict, state: dict = None,
         secs.append("오래된 종료 이슈 기록 %d건 삭제" % state["dropped_closed"])
     check = [f for f in review["findings"] if f.get("needs_check")]
     if check:
-        secs.append("### 확인 필요 (confidence < 80)\n" + "\n".join(
+        secs.append("### 확인 필요 (confidence < %d)\n" % review.get("block_confidence", 80) + "\n".join(
             "- `%s:%s` %s%s" % (f["file"], f["line"], f["title"],
                                 " (이슈 %s 근처)" % f["near_closed"] if f.get("near_closed") else "")
             for f in check))
     if body_only:
         secs.append("### inline으로 달 수 없는 지적\n" + "\n\n".join(
             "`%s:%s`\n%s" % (f["file"], f["line"], render_inline(f)) for f in body_only))
-    if review.get("summaries"):
-        secs.append("### 조각별 요약\n" + "\n\n".join(
-            "- " + s for s in review["summaries"]))
+    quality = review.get("quality") or {}
+    if quality.get("suppressed"):
+        secs.append("근거 검증으로 새 지적 후보 %d건 제외 (Actions artifact에 기록)" % quality["suppressed"])
+    if review.get("chunk_notes"):
+        secs.append("### 조각별 요약 (검토 상태)\n" + "\n\n".join(
+            "- " + s for s in review["chunk_notes"]))
     if review.get("errors"):
         secs.append("### 미완료/실패 원인\n" + "\n".join(
             "- c%d: %s" % (i + 1, _cause_label(e)) for i, e in review["errors"]))
@@ -238,57 +298,63 @@ def render_body(review: dict, body_only: list, meta: dict, state: dict) -> str:
     footer = "<sub>%s · %s chunks · %dm%02ds · %s</sub>\n%s" % (
         meta["model"], meta["chunks"], mins, secs, meta["range"], state_marker(state))
 
-    def build(**kw):
-        return [_safe(p) for p in [_head(review)] + _sections(review, body_only, meta, state, **kw)]
-    parts = build()
-    body = "\n\n".join(parts) + "\n\n" + footer
-    if len(body) <= MAX_BODY:
-        return body
-    # over the limit: the previous-status section goes first, the folded section last
-    parts = build(short_prev=True)
-    body = "\n\n".join(parts) + "\n\n" + footer
-    if len(body) <= MAX_BODY:
-        return body
-    # Space priority: (a) everything before the folded section's extras that is not "late"
-    # (new findings without an inline comment included), (b) the folded minimum, (c) more
-    # folded entries, (d) the late sections (summaries, errors, scope).
-    budget = MAX_BODY - len(footer) - len(_CUT) - 2
-    fi = next((i for i, p in enumerate(parts) if p.startswith(_FOLDED_HEAD)), None)
-    late = {i for i, p in enumerate(parts) if p.startswith(_LATE_HEADS)}
-    reserve = len(build(short_prev=True, folded_shown=1)[fi]) + 2 if fi is not None else 0
-    kept: dict = {}
+    issues = report.from_review(review)
+    head = _safe(_head(review))
+    active = remaining_list(issues)
 
-    def room() -> int:
-        return budget - sum(len(t) for t in kept.values()) - 2 * len(kept)
-    cut = False
-    for i, p in enumerate(parts):
-        if i == fi or i in late or cut:
-            continue
-        r = room() - (reserve if fi is not None else 0)
+    def build(**kw):
+        return [_safe(p) for p in _sections(review, body_only, meta, state, **kw)]
+
+    def join(parts):
+        return "\n\n".join([p for p in parts if p] + [footer])
+
+    parts = build()
+    full = join([head, active] + parts)
+    if len(full) <= MAX_BODY:
+        return full
+    parts = build(short_prev=True)
+    full = join([head, active] + parts)
+    if len(full) <= MAX_BODY:
+        return full
+
+    budget = MAX_BODY - len(footer) - len(_CUT) - 2
+    if budget <= 0:  # a marker alone is too big: caller handles posting failure
+        return footer
+    if len(head) > budget:  # pathological marker, outside the normal 40k target
+        return head[:budget] + _CUT + "\n\n" + footer
+    kept = [head]
+    def room():
+        return budget - sum(len(p) + 2 for p in kept)
+
+    folded = review.get("folded") or []
+    minimum = _safe(_folded_section(folded, 1)) if folded else ""
+    reserve = len(minimum) + 2 if minimum else 0
+    if active:
+        limit = max(0, room() - reserve)
+        compact = remaining_list(issues, limit)
+        if len(compact) <= room():
+            kept.append(compact)
+    early = [p for p in parts if not p.startswith((_FOLDED_HEAD,) + _LATE_HEADS)]
+    late = [p for p in parts if p.startswith(_LATE_HEADS)]
+    for p in early:
+        r = room() - reserve
         if len(p) <= r:
-            kept[i] = p
-        else:
-            if r > 100:
-                kept[i] = p[:r]
-            cut = True
-    if fi is not None:
+            kept.append(p)
+        elif r > 100:
+            kept.append(p[:r])
+    if folded:
+        for n in range(FOLDED_MAX, 0, -1):
+            part = _safe(_folded_section(folded, n))
+            if len(part) <= room():
+                kept.append(part)
+                break
+    for p in late:
         r = room()
-        for k in range(FOLDED_MAX, 0, -1):
-            kept[fi] = build(short_prev=True, folded_shown=k)[fi]
-            if len(kept[fi]) <= r:
-                break  # k == 1 is kept even over budget: header, one entry and the rest line
-    cut = False
-    for i in sorted(late):
-        if cut:
-            break
-        r = room()
-        if len(parts[i]) <= r:
-            kept[i] = parts[i]
-        else:
-            if r > 100:
-                kept[i] = parts[i][:r]
-            cut = True
-    return "\n\n".join(kept[i] for i in sorted(kept)) + _CUT + "\n\n" + footer
+        if len(p) <= r:
+            kept.append(p)
+        elif r > 100:
+            kept.append(p[:r])
+    return "\n\n".join(kept) + _CUT + "\n\n" + footer
 
 
 def _cell(text) -> str:

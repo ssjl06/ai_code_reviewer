@@ -37,6 +37,9 @@ def apply_changes(state: dict, changes: dict) -> Tuple[dict, dict]:
             done["n"].append(rec["id"])
     new = dict(state, issues=added + issues)
     new.pop("waived_now", None)
+    if new.get("unclear") is not None:
+        # A waiver closes the issue; an explicit upgrade reaffirms it.
+        new["unclear"] = [i for i in new["unclear"] if i not in done["w"] + done["up"]]
     return new, done
 
 
@@ -69,6 +72,6 @@ def ledger_event(state: dict, current: bool, added_blocking: bool) -> str:
     if any(i.get("blocking") and i["id"] not in unclear for i in opened):
         return "REQUEST_CHANGES"
     if (state.get("approvable") and current
-            and not any(i["id"] in unclear for i in opened)):
+            and not any(i.get("blocking") and i["id"] in unclear for i in opened)):
         return "APPROVE"
     return "COMMENT"
