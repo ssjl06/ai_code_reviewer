@@ -213,6 +213,9 @@ def _sections(review: dict, body_only: list, meta: dict, state: dict = None,
     if body_only:
         secs.append("### inline으로 달 수 없는 지적\n" + "\n\n".join(
             "`%s:%s`\n%s" % (f["file"], f["line"], render_inline(f)) for f in body_only))
+    quality = review.get("quality") or {}
+    if quality.get("suppressed"):
+        secs.append("근거 검증으로 새 지적 후보 %d건 제외 (Actions artifact에 기록)" % quality["suppressed"])
     if review.get("summaries"):
         secs.append("### 조각별 요약\n" + "\n\n".join(
             "- " + s for s in review["summaries"]))

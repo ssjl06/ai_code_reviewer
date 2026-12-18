@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "change_type", "relationships", "uncertainties"],
+  "properties": {
+    "summary": {"type": "string", "maxLength": 1000},
+    "change_type": {"type": "string", "enum": ["feature", "fix", "refactor", "mixed", "unknown"]},
+    "relationships": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 500}},
+    "uncertainties": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 500}}
+  }
+}

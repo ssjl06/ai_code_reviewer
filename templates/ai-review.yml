@@ -99,5 +99,6 @@ jobs:
             ${{ runner.temp }}/ai-review/**/stream.jsonl
             ${{ runner.temp }}/ai-review/**/guard-audit.jsonl
             ${{ runner.temp }}/ai-review/review.json
+            ${{ runner.temp }}/ai-review/quality.json
           retention-days: 7
           if-no-files-found: ignore

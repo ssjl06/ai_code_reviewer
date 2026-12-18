@@ -23,7 +23,7 @@ FALLBACK_PROMPT = (
     "최종 결과를 StructuredOutput 도구 호출로 제출하라. 텍스트로만 쓴 답은 접수되지 않는다. "
     "이 리뷰는 코드를 읽어서만 한다. 빌드, 컴파일, 실행, 테스트를 못 했다는 것은 사유가 아니며 "
     "언급하지 않는다. 탐색을 멈췄어도 변경 줄은 프롬프트에 있으므로 끝까지 읽고 판단해 findings에 "
-    "보고하라. 받은 diff와 읽은 코드로 결론을 내고, 사람이 알아야 할 미확인 사항이 있으면 "
+    "보고하라(실제 결함 근거가 충분한 것만). 받은 diff와 읽은 코드로 결론을 내고, 사람이 알아야 할 미확인 사항이 있으면 "
     "incomplete_reason에 한국어 한 문장으로 적어라. 없으면 null로 둔다.\n"
     + DIFF_REVIEWED_RULE + "\n" + KOREAN_RULE
 )
@@ -194,6 +194,8 @@ def build_prompt(chunk: Dict[str, Any], ctx: Dict[str, Any]) -> str:
     if ctx["mode"] == "incremental":
         lines += _focus("검토 대상 줄:", ctx.get("added", {}), chunk["files"])
         lines += _focus("삭제 지점:", ctx.get("deleted", {}), chunk["files"])
+    if ctx.get("pr_context"):
+        lines += ["", ctx["pr_context"], ""]
     prev = _previous_for(chunk, ctx)
     if prev:
         lines += [

@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decisions"],
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "level", "reason", "evidence"],
+        "properties": {
+          "id": {"type": "string"},
+          "level": {"type": "string", "enum": ["confirmed", "supported", "speculative", "refuted", "unverified"]},
+          "reason": {"type": "string", "maxLength": 1200},
+          "evidence": {
+            "type": "array", "maxItems": 3,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["file", "line", "quote"],
+              "properties": {
+                "file": {"type": "string", "maxLength": 500},
+                "line": {"type": "integer", "minimum": 1},
+                "quote": {"type": "string", "maxLength": 400}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

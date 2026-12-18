@@ -91,6 +91,43 @@ def mention_script(argv, stdin, log):
     return out
 
 
+def quality_output(argv, stdin, scenario):
+    agent = argv[argv.index("--agent") + 1]
+    if agent == "pr-context":
+        return {"summary": "호출부에서 입력을 검증하는 리팩터링과 다른 결함이 섞여 있다.",
+                "change_type": "mixed", "relationships": ["caller.cu -> k.cu"],
+                "uncertainties": []}
+    if agent == "pr-verify":
+        if scenario == "quality_failed":
+            return None
+        rows = json.loads(stdin.split("검증 대상 (데이터):\n", 1)[1])
+        out = []
+        for item in rows:
+            if item["file"] == "src/k.cu":
+                quote = "if (n < 2) return 0;" if scenario != "quality_forged" else "if (n < 99) return 0;"
+                out.append({"id": item["id"], "level": "refuted",
+                            "reason": "호출부의 길이 사전 조건이 위반되지 않는다.",
+                            "evidence": [{"file": "src/caller.cu", "line": 2, "quote": quote}]})
+            elif item["file"] == "src/u.cu":
+                out.append({"id": item["id"], "level": "speculative",
+                            "reason": "변경된 변수의 이름은 실제 오동작을 만들지 않는다.", "evidence": []})
+            else:
+                out.append({"id": item["id"], "level": "confirmed",
+                            "reason": "null 포인터 역참조가 실제로 실행된다.", "evidence": []})
+        return {"decisions": out}
+    findings = []
+    if "diff --git a/src/k.cu b/src/k.cu" in stdin:
+        findings.append(BLOCKING)
+    if "diff --git a/src/u.cu b/src/u.cu" in stdin:
+        findings.append({"file": "src/u.cu", "line": 1, "severity": "minor", "confidence": 99,
+                         "category": "maintainability", "title": "변수 이름 개선", "detail": "이름 개선 권장."})
+    if "diff --git a/src/bug.cu b/src/bug.cu" in stdin:
+        findings.append({"file": "src/bug.cu", "line": 2, "severity": "critical", "confidence": 99,
+                         "category": "memory", "title": "null 포인터 역참조", "detail": "nullptr 역참조."})
+    return {"summary": "새 지적 %d건" % len(findings), "findings": findings,
+            "previous_findings": [], "incomplete_reason": None, "diff_reviewed": True}
+
+
 def emit(ev):
     print(json.dumps(ev), flush=True)
 
@@ -156,6 +193,12 @@ def main():
                                        "diff_reviewed": True})
     elif scn in ("blocking", "resolved"):
         result(sid, structured_output=scenario_output(scn, stdin))
+    elif scn in ("quality", "quality_failed", "quality_forged"):
+        out = quality_output(argv, stdin, scn)
+        if out is None:
+            result(sid, "error_max_turns")
+        else:
+            result(sid, structured_output=out)
     elif scn == "script":
         result(sid, structured_output=scripted_output(stdin, opts["--log"]))
     elif scn == "mscript":

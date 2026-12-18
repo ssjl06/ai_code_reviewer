@@ -21,7 +21,8 @@ from review.github_api import GitHub, GitHubError
 from review.gitutil import GitError
 from review.ledger import apply_waivers, assign_recheck, pending_after, prompt_lists, shown_lines
 from review.previous import anchor_of
-from review.prompt import build_prompt, orphan_split
+from review.prompt import orphan_split
+from review.quality import review_chunks
 from review.render import issue_marker, parse_state, render_body, render_inline
 from review.validate import normalize_state
 
@@ -64,15 +65,15 @@ def _missing(args, env) -> List[str]:
 
 
 def _inputs(args, env):
-    """Return (gh, base, head, title, prev)."""
+    """Return (gh, base, head, title, description, prev)."""
     if args.dry_run:
-        return None, args.base, args.head, "", cu.read_state_file(args.state_file)
+        return None, args.base, args.head, "", "", cu.read_state_file(args.state_file)
     gh = GitHub(env["GITHUB_API_URL"], env["AI_REVIEW_BOT_PAT"], env["GITHUB_REPOSITORY"], args.pr)
     pr = gh.get_pr()
     base, head = args.base or pr["base"]["sha"], args.head or pr["head"]["sha"]
     bot = env["AI_REVIEW_BOT_NAME"]
     prev = normalize_state(gh.latest_state(bot))
-    return gh, base, head, pr.get("title") or "", apply_waivers(prev, gh.dismissed_ids(bot))
+    return gh, base, head, pr.get("title") or "", pr.get("body") or "", apply_waivers(prev, gh.dismissed_ids(bot))
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -92,7 +93,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     out_dir = os.path.abspath(args.out_dir or cu.default_out_dir(env))
     repo = os.path.abspath(args.repo)
     try:
-        gh, base, head, title, prev = _inputs(args, env)
+        gh, base, head, title, description, prev = _inputs(args, env)
         scope = sc.determine(repo, base, head, prev, cfg)
     except GitHubError as e:
         log("GitHub 조회 실패: %s" % e)
@@ -101,7 +102,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("ai-review: error: %s" % e, file=sys.stderr, flush=True)
         return 1
     try:
-        return _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, scope)
+        return _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, description, scope)
     except Exception as e:  # unexpected bug: never leave the PR without a comment
         return report_failure(gh, head, e)
 
@@ -191,7 +192,7 @@ def _chunk_rules(repo: str, chunks: List[dict], cfg: dict) -> Dict[int, list]:
     return out
 
 
-def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, scope) -> int:
+def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, description, scope) -> int:
     if scope["mode"] == "unchanged":
         log("새로 리뷰할 변경 없음 — 리뷰를 건너뜀")
         return 0
@@ -209,22 +210,24 @@ def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, scope)
     ledger, orphans = prompt_lists(previous, scope["closed"])
     _log_left_out(orphan_split(orphans)[1], left_out)
     results: List[dict] = []
+    quality = {}
     if chunks:
         ctx = {"chunk_total": len(chunks), "mode": scope["mode"], "range": scope["range"],
-               "pr_title": title, "previous": previous, "ledger": ledger, "orphans": orphans,
+               "pr_title": title, "pr_description": description, "previous": previous, "ledger": ledger, "orphans": orphans,
                "recheck": recheck,
                "added": scope["added"], "deleted": scope["deleted"], "explore_budget": cfg["explore_budget"]}
         ctx["rules"] = _chunk_rules(repo, chunks, cfg)
-        prompts = [build_prompt(c, ctx) for c in chunks]
         paths = {"repo": repo, "work": out_dir,
                  "agents_file": write_agents_file(AGENT_MD, out_dir)}
-        results = run_all(chunks, prompts, cfg, paths, env, deadline)
+        results, quality = review_chunks(chunks, ctx, scope, cfg, paths, env, head, deadline, run_all)
     review = merge(results, cfg, previous, scope["changed"],
                    scope["reviewable"] == 0 and not settle,
                    skipped=skipped, anchor=anchor_of(scope["blobs"]), truncated=truncated,
                    chunk_files={c["index"]: c["files"] for c in chunks},
                    closed=scope["closed"], shown=shown_lines(chunks, recheck),
                    recheck_only=only, left_out=left_out, cut=_cut_files(scope, chunks))
+    if quality.get("enabled"):
+        review["quality"] = {k: quality[k] for k in ("mode", "suppressed", "would_suppress") if k in quality}
     review["recheck_pending"] = _pending(review, pending_after(
         recheck, left_out, results, chunks, skipped, truncated, only))
     _log_cut(review, recheck)

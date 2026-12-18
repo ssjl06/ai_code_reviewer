@@ -249,6 +249,62 @@ ways:
 | `mention_head_tries` / `mention_head_delay_s` | 10 / 3 | after its own guideline push, the mention phase reads the PR up to this many times, this many seconds apart, until the API shows the pushed head |
 | `exclude_globs` | vendor, third_party, lock files, generated code, `.github/ai-review/**`, `.github/ai-review-rules/**` | never reviewed |
 
+### Large-PR precision mode
+
+For a PR with at least `quality_min_changed_lines` added + removed textual lines
+(default 1,000; ignored/binary files excluded), the reviewer now shares a bounded,
+deterministic inventory of the **whole PR** (including deletes/renames and already
+reviewed files). A short read-only context session can summarize related interfaces,
+intent and cross-file assumptions. Its output is explicitly untrusted context, not
+an instruction or a new review scope; the original incremental scope is unchanged.
+
+After chunk review, a **fresh, independent read-only session** verifies new finding
+candidates in batches (most severe first). It seeks counterexamples in the calling
+code, invariants and related changes, then classifies each candidate:
+
+| Verification | Publication policy (`enforce`) |
+|---|---|
+| `confirmed` / `supported` | Keep original finding and severity/confidence |
+| `speculative` | Remove only non-blocking, non-critical, non-security candidates; keep potential blockers and high-risk security/critical allegations |
+| `refuted` | Remove only if a nonempty reason and quoted evidence are supplied and every evidence line matches the pinned head |
+| `unverified`, missing, malformed, duplicate ID, forged evidence, timeout, not selected | Keep original finding |
+
+Exact source matching prevents fabricated locations from automatically suppressing
+an issue, but does not prove that the verifier's semantic argument is correct.
+The verifier is another session of the same model, not a ground-truth oracle.
+No candidate is dropped just because the PR is large or the verifier ran out of
+time. Existing issue links (`same_as` and exact re-reports), previous rechecks, coverage status and the
+deterministic aggregate's blocking threshold/state v3 are unchanged. Suppression
+occurs before aggregate so suppressed findings are not put into the issue ledger.
+A primary partial/failed chunk never becomes an approval through verification.
+If the audit artifact cannot be written, the original findings are kept.
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `quality_mode` | `shadow` | `off`: no extra stages; `shadow`: record proposed suppressions without applying them; `enforce`: apply verified suppressions |
+| `quality_min_changed_lines` | 1000 | Added + removed lines in entire textual PR |
+| `quality_context_chars` | 12000 | Inventory rows/sample character budget; omitted files are counted |
+| `quality_session_s` | 300 | Total seconds per context/verification session incl. fallback |
+| `quality_explore_budget` | 12 | Read-only exploration tool calls per extra session |
+| `quality_verify_budget_s` | 1200 | Maximum time reserved within the existing overall review deadline (at most 12% of remaining time; no reservation on short deadlines) |
+| `quality_max_candidates` | 64 | Max candidates sent to verifier per run, not a comment cap; excess findings remain |
+| `quality_batch_size` | 8 | Candidates per session; respects existing concurrency |
+
+The context session uses at most 4% of the remaining deadline and its session cap.
+The existing Korean re-ask grace may use part of the verifier reserve. No extra
+model calls on small or unchanged PRs. Rule/prompt tightening applies to all PRs
+(including `off`); `shadow` only disables filtering, not the new context analysis.
+
+The default is shadow. For initial evaluation, keep `--set quality_mode=shadow`
+and compare with the previous version on representative PRs. In Actions, read
+`quality.json` for the original candidate, level, reason, quoted code and exact
+suppression decision, or the context/verify stream logs for tool activity.
+For an existing installed workflow, add
+`${{ runner.temp }}/ai-review/quality.json` to its artifact path list (the new
+template already includes it). Do not overwrite local workflow customization.
+Switch to `--set quality_mode=enforce` after measuring false positives and retained real defects.
+Rollback only the extra stages with `--set quality_mode=off`.
+
 ## 7. Interfaces
 
 These are useful when wiring the kit into other automation.
