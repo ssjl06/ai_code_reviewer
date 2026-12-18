@@ -9,7 +9,7 @@ import time
 from typing import Dict, List, Optional
 
 from review import cli_util as cu
-from review import rules
+from review import rules, report
 from review import scope as sc
 from review.aggregate import merge, split_inline
 from review.claude_cmd import write_agents_file
@@ -165,8 +165,9 @@ def _log_matches(review: dict) -> None:
         log("기존 이슈에 연결: %s:%s (이슈 %s)" % (x["file"], x["line"], x["id"]))
     for x in (review.get("links") or []) + (review.get("evidence") or []):
         if x.get("reopened"):
-            log("같은 문제가 다시 지적되어 해결 보고를 무시: %s:%s (이슈 %s)"
-                % (x["file"], x["line"], x["id"]))
+            log("같은 문제가 다시 지적되어 %s: %s:%s (이슈 %s)"
+                % ("확인 필요 상태를 미해결로 전환" if x.get("was_unclear") else "해결 보고를 무시",
+                   x["file"], x["line"], x["id"]))
     for f in (review.get("findings") or []) + (review.get("duplicates") or []):
         if f.get("same_as_ignored"):
             log("same_as 무시: 지정한 이슈보다 심각함 — %s:%s (이슈 %s)"
@@ -244,8 +245,12 @@ def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, descri
     fallback = render_body(review, inline + body_only, meta, state)
     comments = [{"path": f["file"], "line": f["line"], "side": "RIGHT",
                  "body": render_inline(f) + issue_marker(f["id"])} for f in inline]
-    log("판정: %s · 새 지적 %d건 (inline %d) · 미완료 조각 %d개" % (
-        review["event"], len(review["findings"]), len(inline), len(review["incomplete"])))
+    remaining = report.from_review(review)
+    report.write_snapshot(out_dir, head, review["event"], remaining,
+                          mode=scope["mode"], complete=review["complete"],
+                          approvable=review["approvable"], chunk_summaries=review["summaries"])
+    log("판정: %s · 잔여 %d건 · 새 지적 %d건 (inline %d) · 미완료 조각 %d개" % (
+        review["event"], len(remaining), len(review["findings"]), len(inline), len(review["incomplete"])))
     cu.append_step_summary(env, results)
     payload = {"event": review["event"], "body": body, "comments": comments}
     with open(os.path.join(out_dir, "review.json"), "w", encoding="utf-8") as f:

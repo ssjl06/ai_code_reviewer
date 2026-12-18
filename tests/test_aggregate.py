@@ -126,7 +126,7 @@ class AggregateTest(unittest.TestCase):
     def test_unclear_ids(self):
         r = run([res(0, [])], [dict(P(blocking=True), pre="ask", located=False),
                                dict(P("f2", blocking=False), pre="ask", located=False)], {})
-        self.assertEqual((r["unclear"], r["event"]), (["f1"], "COMMENT"))
+        self.assertEqual((r["unclear"], r["event"]), (["f1", "f2"], "COMMENT"))
         self.assertEqual(run([res(0, [])])["unclear"], [])
 
     def test_complete_when_all_ok(self):
@@ -139,6 +139,13 @@ class AggregateTest(unittest.TestCase):
         r = run([res(0, [], prev=[("f1", "resolved")]), res(1, [], prev=[("f1", "open")])],
                 [P(blocking=True)], {})
         self.assertEqual(r["previous"][0]["status"], "open")
+
+    def test_same_issue_link_overrides_unclear(self):
+        f = dict(F(), same_as="f1")
+        r = run([res(0, [f], prev=[("f1", "unclear")])], [P(blocking=True)])
+        self.assertEqual(r["findings"], [])
+        self.assertEqual(r["previous"][0]["status"], "open")
+        self.assertEqual(r["event"], "REQUEST_CHANGES")
 
     def test_previous_rereported_as_new_removed(self):
         f = F(line=10, title="t", sev="minor")
@@ -277,7 +284,7 @@ class AggregateTest(unittest.TestCase):
         meta = {"model": "m", "chunks": 1, "duration_s": 1, "range": "a..b", "mode": "full",
                 "reviewed": ["a.cu"], "skipped": []}
         body = render_body(r, [], meta, {"v": 2})
-        self.assertIn("[c1] one (참고: 호출부를 확인하지 못했다)", body)
+        self.assertIn("[c1] 검토 완료 (참고: 호출부를 확인하지 못했다)", body)
         self.assertNotIn("미완료", body)
 
     def test_previous_note_carried(self):

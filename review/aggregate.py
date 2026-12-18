@@ -173,16 +173,18 @@ def _previous(results: List[dict], previous: List[dict], chunk_files=None,
 
 def _apply_links(prev_out: List[dict], links: List[dict]) -> None:
     """A valid `same_as` link is open evidence for its issue, in place: an entry the model
-    reported resolved in this run is open again (`reopened` set on it and on the link; one of
-    a file that left the PR, `pre == "resolved"`, stays resolved), and a blocking link makes
+    reported resolved or unclear in this run is open again (`reopened` set on it and
+    on the link; one of a file that left the PR, `pre == "resolved"`, stays resolved), and a blocking link makes
     it blocking."""
     by_id = {e["id"]: e for e in prev_out}
     for link in links:
         e = by_id.get(link["id"])
         if e is None:
             continue
-        if e.get("status") == "resolved" and e.get("pre") != "resolved":
+        if e.get("status") in ("resolved", "unclear") and e.get("pre") != "resolved":
+            link["was_unclear"] = e["status"] == "unclear"
             e["status"], e["reopened"], link["reopened"] = "open", True, True
+            e["note"] = "이번 리뷰에서 같은 문제가 다시 지적됨"
         if link.get("blocking") and not e.get("blocking"):
             e["blocking"] = True
 
@@ -213,6 +215,21 @@ def _summaries(results: List[dict]) -> List[str]:
             line += " (참고: %s)" % o["incomplete_reason"]
         out.append(line)
     return out
+
+
+def _chunk_notes(results: List[dict]) -> List[str]:
+    # A model summary is scoped to its chunk and may contradict the final ledger.
+    # Only deterministic coverage and explicit limitations belong in the PR report.
+    notes = []
+    for r in sorted(results, key=lambda x: x["index"]):
+        if r.get("status") not in OK_STATUSES or not r.get("output"):
+            continue
+        line = "[c%d] %s" % (r["index"] + 1,
+                            "검토 완료" if r["status"] == "ok" else "부분 검토")
+        if r["output"].get("incomplete_reason"):
+            line += " (참고: %s)" % r["output"]["incomplete_reason"]
+        notes.append(line)
+    return notes
 
 
 def merge(results, cfg, previous, changed, no_targets, skipped=None, anchor=None,
@@ -272,13 +289,14 @@ def merge(results, cfg, previous, changed, no_targets, skipped=None, anchor=None
     else:
         event = "APPROVE"
     approvable = not (no_targets or incomplete or failed_all or gaps or cut_files)
-    unclear = [p["id"] for p in prev_out if p.get("blocking") and p["status"] == "unclear"]
+    unclear = [p["id"] for p in prev_out if p["status"] == "unclear"]
     findings.sort(key=lambda f: (_sev(f), -f["confidence"], f["file"], f["line"]))
     return {"event": event, "approvable": approvable, "unclear": unclear, "findings": findings, "previous": prev_out,
             "duplicates": duplicates, "links": links, "evidence": evidence,
             "folded": folded, "overlap": overlap,
             "incomplete": incomplete, "errors": errors, "failed_all": failed_all,
             "no_targets": no_targets, "summaries": _summaries(results),
+            "chunk_notes": _chunk_notes(results), "block_confidence": cfg["block_confidence"],
             "dropped": dropped, "skipped": skipped, "unclear_blocking": unclear_blocking,
             "truncated": truncated, "gaps": gaps, "cut": cut_files,
             "complete": complete}

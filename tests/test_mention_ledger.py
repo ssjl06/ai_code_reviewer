@@ -38,6 +38,13 @@ class ApplyChangesTest(unittest.TestCase):
                                 "up": [issue(2)["id"]]})
         self.assertEqual(s["issues"][0]["status"], "open")  # input untouched
 
+    def test_upgrade_of_unclear_nonblocking_reaffirms_issue(self):
+        old = base([issue(1)], unclear=[issue(1)["id"]])
+        new, _ = apply_changes(old, {"up": [issue(1)["id"]]})
+        self.assertEqual(new["unclear"], [])
+        self.assertEqual(ledger_event(new, True, True), "REQUEST_CHANGES")
+        self.assertEqual(old["unclear"], [issue(1)["id"]])
+
     def test_closed_not_reopened_or_re_added(self):
         s = base()
         new, done = apply_changes(s, {"w": [issue(3)["id"], issue(4)["id"]],
@@ -104,7 +111,7 @@ class LedgerEventTest(unittest.TestCase):
         self.assertEqual(self.ev([issue(1)]), "APPROVE")
         self.assertEqual(self.ev([issue(1)], approvable=False), "COMMENT")
         self.assertEqual(self.ev([issue(1)], current=False), "COMMENT")
-        self.assertEqual(self.ev([issue(1)], unclear=[issue(1)["id"]]), "COMMENT")
+        self.assertEqual(self.ev([issue(1)], unclear=[issue(1)["id"]]), "APPROVE")
         orphan = dict(issue(1, blocking=True), orphan=True)
         self.assertEqual(self.ev([orphan]), "REQUEST_CHANGES")
         self.assertEqual(self.ev([issue(1, blocking=True)], unclear=[issue(1)["id"]]), "COMMENT")

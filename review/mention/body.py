@@ -14,9 +14,10 @@ from __future__ import annotations
 
 from typing import List, Optional, Tuple
 
+from review import report
 from review.prompt import _fence
 from review.render import (MAX_BODY, _HEADS, _safe, issue_marker, render_inline, reply_marker,
-                           state_marker)
+                           state_marker, remaining_summary, remaining_list)
 
 _OPS = {"added": "추가", "updated": "수정", "removed": "삭제"}
 RECOVERED = "이전 실행에서 반영했습니다."
@@ -91,12 +92,9 @@ def inline_body(f: dict) -> str:
     return render_inline(f) + issue_marker(f["id"])
 
 
-def _reason(event: str, state: dict) -> str:
-    unclear = state.get("unclear") or []
-    blocking = [i for i in state["issues"] if i.get("status", "open") == "open"
-                and i.get("blocking") and i["id"] not in unclear]
+def _reason(event: str, issues: list) -> str:
     if event == "REQUEST_CHANGES":
-        return "머지 차단 %d건" % len(blocking)
+        return "머지 차단 %d건" % report.counts(issues)["blocking"]
     if event == "APPROVE":
         return "차단 사유 없음"
     return "이 코멘트 반영만으로는 승인 조건을 충족하지 않음"
@@ -108,25 +106,32 @@ def _listed(findings: List[dict]) -> str:
 
 
 def mention_review(author: str, url: str, answer: str, state: dict, event: str, summary_text: str,
-                   findings: Tuple[dict, ...] = ()) -> Tuple[str, str]:
-    """`(body, fallback)` of the mention review (6.2). The fallback is for a 422 on the
-    inline comments: it lists `findings` (full text, no issue marker). `state` is the state
-    to put in the marker."""
-    head = "## 🤖 AI Code Review — %s\n**판정 근거:** %s\n\n@%s의 코멘트(%s)를 반영한 리뷰" % (
-        _HEADS[event], _reason(event, state), author, url)
-    unclear = state.get("unclear") or []
-    opened = [i for i in state["issues"] if i.get("status", "open") == "open"
-              and i.get("blocking") and i["id"] not in unclear]
-    blocking = ["### 열린 차단 이슈\n" + "\n".join(
-        "- `%s` `%s:%s` %s" % (i["id"], i["file"], i["line"], _line(i.get("title", "")))
-        for i in opened)] if opened else []
+                   findings: Tuple[dict, ...] = (), issues: Optional[list] = None) -> Tuple[str, str]:
+    """Body and 422 fallback. The display ledger may be richer than the fitted marker."""
+    if issues is None:
+        issues = report.from_state(state, (f["id"] for f in findings))
+    head = "## 🤖 AI Code Review — %s\n**판정 근거:** %s\n\n@%s의 코멘트(%s)를 반영한 리뷰\n\n%s" % (
+        _HEADS[event], _reason(event, issues), author, url, remaining_summary(issues))
     marker = state_marker(state)
 
     def build(extra: List[str]) -> str:
-        room = max(MAX_BODY - len(marker) - 2, 0)  # an oversized marker: the caller checks
-        parts = [head, "### 답변\n" + answer, summary_text] + extra + blocking
-        text = _safe("\n\n".join(parts))
-        return (text[:room] if len(text) > room else text) + "\n\n" + marker
+        room = max(MAX_BODY - len(marker) - 2, 0)
+        top = _safe(head)
+        if len(top) > room:
+            return top[:room] + "\n\n" + marker
+        available = room - len(top) - 2
+        active = remaining_list(issues, max(0, available))
+        if active and len(active) <= available:
+            top += "\n\n" + active
+        rest = _safe("\n\n".join(["### 답변\n" + answer, summary_text] + extra))
+        available = room - len(top) - 2
+        if available > 0:
+            if len(rest) > available:
+                notice = "\n(본문 길이 제한으로 일부 생략)"
+                rest = rest[:max(0, available - len(notice))] + notice[:available]
+            top += "\n\n" + rest[:available]
+        return top + "\n\n" + marker
+
     full = [render_inline(f) for f in findings]
     return build([]), build([_listed(findings)] + full if findings else [])
 

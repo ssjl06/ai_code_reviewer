@@ -305,6 +305,25 @@ template already includes it). Do not overwrite local workflow customization.
 Switch to `--set quality_mode=enforce` after measuring false positives and retained real defects.
 Rollback only the extra stages with `--set quality_mode=off`.
 
+### Remaining issue report
+
+Incremental reviews still inspect new changes and targeted rechecks. Every posted
+review, including mention reviews, reports the entire known open issue ledger:
+new findings, previous unresolved findings, and previous findings that need
+rechecking. Resolved/waived issues do not count as remaining. A new inline
+comment is posted only for a new issue. Severity totals and verdicts are derived
+from the ledger, not the LLM's chunk summaries. Chunk notes describe coverage
+only; zero known remaining issues is not proof of complete coverage.
+
+The Actions artifact open-issues.json retains the unabridged list of issue
+records available at review time (old state markers may already have shortened
+descriptions) and counts; mention/open-issues.json is the most recent successful
+mention review in that run. A stale ledger referenced by a mention is marked
+as needing recheck, rather than asserting earlier issues are confirmed at the
+new head. GitHub body length limits may shorten the list, with the omitted count
+and artifact reference shown. In an already installed workflow, add
+${{ runner.temp }}/ai-review/**/open-issues.json to the artifact path list.
+
 ## 7. Interfaces
 
 These are useful when wiring the kit into other automation.

@@ -306,8 +306,9 @@ The v3 state marker gains three fields:
   between this review and an approval — it had targets, every chunk finished, no file was
   skipped, truncated or cut (`merge`'s `no_targets`, `incomplete`, `failed_all`, `gaps`,
   `cut_files` all empty). A marker without the field counts as `false`.
-- `unclear` (ids), written by the review phase: the blocking issues it could neither
-  confirm nor resolve. `merge` answers those with `COMMENT`, not `REQUEST_CHANGES`. A
+- `unclear` (ids), written by the review phase: all issues it could neither
+  confirm nor resolve. Only unclear blocking issues prevent approval. Older v3 markers
+  recorded only blocking IDs; they remain readable. A
   marker without the field (written before this feature) is **old**: which of its blocking
   issues were unclear is unknown.
 - `m`, only in a mention review: `{"k": "<mention key>", "w": [ids waived], "n": [ids
@@ -322,24 +323,29 @@ call, and drops `m`.
 Posted on the head when a mention changed the ledger (a waiver, a new issue or an upgrade);
 without a state (a PR never reviewed) nothing can change and none is posted. Its state is
 the state it read with those changes applied: `sha`, `seen*`, `cut`, `complete`,
-`recheck_pending`, `approvable`, `unclear` unchanged; a waived target becomes `waived`; a
-new record is added as open; an upgraded issue gets `blocking`. No other issue is touched:
+`recheck_pending`, `approvable` unchanged; a waived target becomes `waived`; a
+new record is added as open; an upgraded issue gets `blocking`. Waived and explicitly
+upgraded IDs leave the unclear set. No other issue is touched:
 no orphan is closed, nothing is rechecked. The state passes `fit_state` like any other, so
 the marker size limit holds after the additions.
 
 It does not call `merge`. `ledger_event(state, current)`:
 
-- an old marker: `REQUEST_CHANGES` when this mention added a blocking issue or made one
+- an old marker or non-current coverage: `REQUEST_CHANGES` when this mention added a blocking issue or made one
   blocking, else `COMMENT`. It never approves and never turns an earlier `COMMENT` into a
   change request by itself; the next push review writes the fields;
 - `REQUEST_CHANGES` when an open issue is blocking and its id is not in `unclear`;
-- else `APPROVE` when `state.approvable`, no id of `unclear` is still open, and `current`:
+- else `APPROVE` when `state.approvable`, no blocking id of `unclear` is still open, and `current`:
   `scope.determine` on this state and the head says `unchanged` (the head is covered and
   nothing waits for a recheck);
 - else `COMMENT`.
 
 Body: "@<작성자>의 코멘트(<링크>)를 반영한 리뷰", the verdict and its reason, the model's
-answer, the summary of 5.4, the open blocking issues, the state marker. The answer is here
+answer, the summary of 5.4, all known unresolved issues (not just newly added or
+blocking ones), the state marker. On a stale or old ledger, issues not confirmed by
+this mention are shown as needing recheck. The complete available ledger is saved
+in the mention/open-issues.json artifact; the body may omit rows only with an
+explicit count and reference. The answer is here
 so that recovery (6.4) can point to it. New issues on a right-side line are inline
 comments of that review, rendered by `render_inline` from the full finding (detail,
 suggestion, category, confidence). The issue marker is appended only to an inline comment's
