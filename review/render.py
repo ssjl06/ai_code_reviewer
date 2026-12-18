@@ -272,7 +272,7 @@ def _sections(review: dict, body_only: list, meta: dict, state: dict = None,
             "`%s:%s`\n%s" % (f["file"], f["line"], render_inline(f)) for f in body_only))
     quality = review.get("quality") or {}
     if quality.get("suppressed"):
-        secs.append("근거 검증으로 새 지적 후보 %d건 제외 (Actions artifact에 기록)" % quality["suppressed"])
+        secs.append("근거 검증으로 새 지적 후보 %d건 제외 (실행 로그 quality-audit 및 quality.json에 기록)" % quality["suppressed"])
     if review.get("chunk_notes"):
         secs.append("### 조각별 요약 (검토 상태)\n" + "\n\n".join(
             "- " + s for s in review["chunk_notes"]))

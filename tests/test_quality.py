@@ -1,4 +1,7 @@
 import time
+import contextlib
+import io
+import json
 import tempfile
 from pathlib import Path
 import unittest
@@ -10,6 +13,8 @@ from review.diff_split import parse_unified_diff
 from review.gitutil import git
 from review.quality_context import describe_pr, enabled, shared_context
 from review.quality import review_chunks
+from review.quality_audit import emit
+from tests.test_integration_quality import audit_rows
 from review.quality_session import normalize_context, normalize_verification
 from review.quality_evidence import HeadEvidence, changed_excerpt
 from review.quality_verify import _index, apply_decisions, candidates
@@ -154,17 +159,72 @@ class QualityTest(unittest.TestCase):
     def test_audit_write_failure_cannot_drop_a_finding(self):
         rs = [result([finding("major")])]
         filtered = [result([])]
-        decisions = [{"id": "c1-f1", "suppressed": True, "verification": {"level": "refuted"},
+        decisions = [{"id": "c1-f1", "finding": finding("major"), "suppressed": True,
+                      "verification": {"level": "refuted", "reason": "caller checks length",
+                                       "evidence": [{"file": "a.c", "line": 1, "quote": "new"}]},
                       "disposition": "suppress_refuted"}]
         files = parse_unified_diff("diff --git a/a.c b/a.c\n@@ -1 +1 @@\n-old\n+new\n")
         cfg = dict(self.cfg, quality_session_s=1)
         with tempfile.TemporaryDirectory() as work, \
              mock.patch("review.quality.verify", return_value=(filtered, decisions)), \
              mock.patch("review.quality.build_prompt", return_value="p"), \
-             mock.patch("review.quality._write_audit", return_value=False):
+             mock.patch("review.quality._write_audit", return_value=False), \
+             contextlib.redirect_stdout(io.StringIO()) as log:
             out, audit = review_chunks(self.chunks, {"rules": {}, "pr_title": ""},
                                        {"pr_files": files}, cfg, {"work": work}, {}, "head",
                                        time.monotonic() + 120, lambda *args: rs)
         self.assertEqual(out, rs)
         self.assertEqual(audit["suppressed"], 0)
         self.assertEqual(audit["error"], "audit write failed")
+        rows, summary = audit_rows(log.getvalue())
+        self.assertFalse(rows[0]["suppressed"])
+        self.assertEqual(rows[0]["outcome"], "kept_audit_failure")
+        self.assertEqual(summary["would_suppress"], 1)
+        self.assertEqual(summary["suppressed"], 0)
+        self.assertFalse(summary["artifact_written"])
+        self.assertIn("게시 제외 0", log.getvalue())
+
+    def test_unexpected_verifier_exception_still_logs_candidates(self):
+        rs = [result([finding("major")])]
+        files = parse_unified_diff("diff --git a/a.c b/a.c\n@@ -1 +1 @@\n-old\n+new\n")
+        cfg = dict(self.cfg, quality_session_s=1)
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch("review.quality.verify", side_effect=RuntimeError("unexpected")), \
+             mock.patch("review.quality.build_prompt", return_value="p"), \
+             contextlib.redirect_stdout(io.StringIO()) as log:
+            out, audit = review_chunks(self.chunks, {"rules": {}, "pr_title": ""},
+                                       {"pr_files": files, "changed": self.changed, "previous": []},
+                                       cfg, {"work": work}, {}, "head", time.monotonic() + 120,
+                                       lambda *args: rs)
+        self.assertEqual(out, rs)
+        self.assertEqual(audit["error"], "RuntimeError")
+        rows, summary = audit_rows(log.getvalue())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["finding"], finding("major"))
+        self.assertIsNone(rows[0]["verification"])
+        self.assertEqual(rows[0]["outcome"], "kept_no_valid_verification")
+        self.assertEqual(summary["levels"]["missing"], 1)
+        self.assertEqual(summary["kept"], 1)
+
+    def test_audit_preserves_long_text_and_escapes_log_injection(self):
+        # Include fake workflow commands, Unicode line separators, bidi and a lone surrogate.
+        detail = "원래 지적 " * 600 + "\n::error::forged\r\x1b[31m\u2028\u0085\u202e\ud800"
+        reason = "검증 사유 " * 140 + "\n::group::forged"
+        record = {"id": "c1-f1", "finding": finding(detail=detail, suggestion="수정 제안"),
+                  "verification": {"level": "refuted", "reason": reason,
+                                   "evidence": [{"file": "a.c", "line": 1, "quote": "raw-code-quote"}]},
+                  "disposition": "suppress_refuted", "suppressed": True}
+        audit = {"mode": "enforce", "decisions": [record], "would_suppress": 1, "suppressed": 1}
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            emit(audit, "head", True)
+        text = log.getvalue()
+        self.assertEqual(len(text.splitlines()), 2)
+        self.assertNotIn("raw-code-quote", text)
+        self.assertNotIn("\n::", text)
+        self.assertNotIn("\x1b", text)
+        rows, summary = audit_rows(text)
+        self.assertEqual(rows[0]["finding"], record["finding"])
+        self.assertEqual(rows[0]["verification"]["reason"], reason)
+        self.assertEqual(rows[0]["verification"]["evidence"], [{"file": "a.c", "line": 1}])
+        self.assertEqual(summary["levels"]["refuted"], 1)
+        self.assertEqual(summary["outcomes"]["suppress_refuted"], 1)

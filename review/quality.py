@@ -14,7 +14,8 @@ from review.failure import log
 from review.prompt import build_prompt
 from review.quality_context import describe_pr, enabled, context_prompt, shared_context
 from review.quality_session import CONTEXT, phase_paths, session
-from review.quality_verify import verify
+from review.quality_verify import candidates, verify
+from review.quality_audit import emit
 
 
 def _write_audit(paths, audit):
@@ -24,7 +25,7 @@ def _write_audit(paths, audit):
             json.dump(audit, f, ensure_ascii=False, indent=2)
         os.replace(path + ".tmp", path)
         return True
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         log("품질 검증 artifact 기록 실패: %s" % type(exc).__name__)
         return False
 
@@ -73,13 +74,20 @@ def review_chunks(chunks, ctx, scope, cfg, paths, env, head, deadline, run_all):
         log("새 지적 검증 실패 — 기존 결과 유지: %s" % type(exc).__name__)
         audit["error"] = type(exc).__name__
         filtered, decisions = results, []
+        # Even if the verifier unexpectedly raises, retain the eligible original
+        # candidates in the audit as unverified, rather than reporting zero.
+        try:
+            decisions = [{"id": c["id"], "finding": c["finding"], "verification": None,
+                          "disposition": "keep_unverified", "suppressed": False}
+                         for c in candidates(results, chunks, scope["changed"], cfg, scope["previous"])]
+        except Exception as inventory_exc:
+            audit["candidate_inventory_error"] = type(inventory_exc).__name__
+            log("품질 검증 후보 목록 실패: %s" % type(inventory_exc).__name__)
     audit["decisions"] = decisions
     audit["suppressed"] = sum(d["suppressed"] for d in decisions)
     audit["would_suppress"] = sum(d["disposition"].startswith("suppress_") for d in decisions)
-    log("새 지적 검증: 후보 %d · 결과 수신 %d · 게시 제외 %d (제외 후보 %d)" %
-        (len(decisions), sum(d["verification"] is not None for d in decisions),
-         audit["suppressed"], audit["would_suppress"]))
-    if not _write_audit(paths, audit) and audit["suppressed"]:
+    artifact_written = _write_audit(paths, audit)
+    if not artifact_written and audit["suppressed"]:
         # Never remove a finding without preserving the reason for later inspection.
         log("검증 기록을 저장할 수 없어 새 지적 원문 유지")
         audit["suppressed"] = 0
@@ -87,4 +95,10 @@ def review_chunks(chunks, ctx, scope, cfg, paths, env, head, deadline, run_all):
         for d in decisions:
             d["suppressed"] = False
         filtered = results
+    # The final log is the durable audit when GHES cannot upload artifacts.
+    # Record the actual outcome only after any rollback.
+    log("새 지적 검증: 후보 %d · 결과 수신 %d · 게시 제외 %d (제외 후보 %d)" %
+        (len(decisions), sum(d["verification"] is not None for d in decisions),
+         audit["suppressed"], audit["would_suppress"]))
+    emit(audit, head, artifact_written)
     return filtered, audit

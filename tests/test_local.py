@@ -86,12 +86,18 @@ class LocalTest(InstallBase):
         self.write("src/bug.cu", "int *p = nullptr;\nint bad = *p;\n")
         self.write("src/u.cu", "int unrelated = 42;\n")
         self.commit("larger change")
-        self.run_local("quality", "--pr-title", "test title", "--pr-description", "test description",
+        p = self.run_local("quality", "--pr-title", "test title", "--pr-description", "test description",
                        "--set", "quality_min_changed_lines=1", "--set", "quality_mode=enforce",
                        "--set", "chunk_max_tokens=90", code=3)
         audit = json.loads((self.out / "quality.json").read_text())
         self.assertTrue(audit["enabled"])
         self.assertEqual(audit["suppressed"], 2)
+        from tests.test_integration_quality import audit_rows
+        rows, summary = audit_rows(p.stdout)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(summary["suppressed"], 2)
+        self.assertEqual(summary["kept"], 1)
+        self.assertEqual(summary["head"], self.result["head"])
         self.assertEqual([i["file"] for i in self.snapshot()["issues"]], ["src/bug.cu"])
         calls = [json.loads(line) for line in Path(self.calls).read_text().splitlines()]
         self.assertEqual(calls[0]["argv"][calls[0]["argv"].index("--agent") + 1], "pr-context")
