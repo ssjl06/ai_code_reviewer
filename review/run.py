@@ -40,6 +40,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = cli._parser().parse_args(argv)
     if args.dry_run:
         return cli.main(argv)
+    if args.pr_title is not None or args.pr_description is not None:
+        return cli._fail("--pr-title and --pr-description are dry-run only")
     env = dict(os.environ)
     try:
         cfg = load_config(args.config, cu.parse_overrides(args.set))
