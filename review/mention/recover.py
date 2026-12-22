@@ -23,6 +23,18 @@ def from_receipt(ph, n: int, m: dict, receipt: dict) -> str:
         mine = ph.gh.bot_reviews(ph.bot)
         if mine and mine[0].get("id") == receipt.get("id") and not publish.dismiss(ph, n):
             return "failed"
+    if ph.gh.compact_mode:
+        from review.github_api import GitHubError
+        mine = ph.gh.bot_reviews(ph.bot)
+        if mine and mine[0].get("id") == receipt.get("id"):
+            try:
+                # Rebuild the display from the stored receipt, never roll back a newer ledger.
+                pr = ph.gh.get_pr()
+                ph.gh.assert_current(ph.head, pr["base"]["sha"])
+                ph.gh.upsert_report(ph.bot, mine[0]["body"])
+            except GitHubError as e:
+                _note(n, "언급 리포트 갱신 실패: %s" % e)
+                return "failed"
     text, _, summary = body.summary_from_receipt(receipt).partition("\n")
     return publish.reply(ph, n, m, text, summary)
 

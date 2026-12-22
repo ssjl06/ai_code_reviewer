@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -12,6 +13,8 @@ from review.validate import normalize_state
 
 TIMEOUT_S = 30
 PER_PAGE = 100
+REPORT_PREFIX = re.compile(r"^<!-- ai-review-report v1 review_id=(\d+)(?: mode=(display))? -->\n")
+STATUS_CONTEXT = "ai-review/decision"
 
 
 class GitHubError(Exception):
@@ -84,6 +87,9 @@ class GitHub:
         self.repo = repo
         self.pr = pr
         self._opener = opener
+        self.report_mode = False
+        self.compact_mode = False
+        self.include_report_state = False
 
     def request(self, method: str, path: str, body: Optional[dict] = None) -> Any:
         headers = {
@@ -158,12 +164,61 @@ class GitHub:
 
     _bot_reviews = bot_reviews
 
+    def report_comment(self, bot_login: str) -> Optional[dict]:
+        # Only our own dedicated report can carry state or be edited.
+        want = bot_login.lower()
+        reports = [c for c in self.list_issue_comments()
+                   if str((c.get("user") or {}).get("login", "")).lower() == want
+                   and REPORT_PREFIX.match(c.get("body") or "")
+                   and parse_state(c.get("body")) is not None]
+        return max(reports, key=lambda c: c["id"], default=None)
+
+    def latest_state_entry(self, bot_login: str) -> Optional[dict]:
+        reviews = self._bot_reviews(bot_login)
+        latest = next((r for r in reviews if parse_state(r.get("body")) is not None), None)
+        if self.report_mode or self.include_report_state:
+            report = self.report_comment(bot_login)
+            if report is not None and not REPORT_PREFIX.match(report["body"]).group(2):
+                watermark = int(REPORT_PREFIX.match(report["body"]).group(1))
+                # A mention may have posted a durable native receipt after the report.
+                if latest is None or latest["id"] <= watermark:
+                    return report
+        return latest
+
     def latest_state(self, bot_login: str) -> Optional[dict]:
-        for r in self._bot_reviews(bot_login):
-            state = parse_state(r.get("body"))
-            if state is not None:
-                return state
-        return None
+        entry = self.latest_state_entry(bot_login)
+        return parse_state(entry.get("body")) if entry is not None else None
+
+    def assert_current(self, head: str, base: str) -> None:
+        pr = self.get_pr()
+        if (pr.get("head", {}).get("sha") != head or pr.get("base", {}).get("sha") != base
+                or pr.get("draft") or pr.get("state", "open") != "open" or pr.get("merged")):
+            raise GitHubError(409, "PR head/base changed or PR is not reviewable")
+
+    def upsert_report(self, bot: str, body: str) -> dict:
+        watermark = max((r["id"] for r in self.bot_reviews(bot)), default=0)
+        body = "<!-- ai-review-report v1 review_id=%d%s -->\n" % (
+            watermark, " mode=display" if self.compact_mode else "") + REPORT_PREFIX.sub("", body, count=1)
+        if len(body) > 65536:
+            raise GitHubError(422, "review report exceeds body limit")
+        current = self.report_comment(bot)
+        if current is not None:
+            if current["body"] == body:
+                return current
+            return self.request("PATCH", "/repos/%s/issues/comments/%d" % (self.repo, current["id"]),
+                                {"body": body})
+        def stored():
+            found = self.report_comment(bot)
+            if found is not None and found.get("body") != body:
+                raise GitHubError(409, "another report writer changed the report")
+            return found
+        return retry_post(lambda: self.post_issue_comment(body), stored)
+
+    def review_status(self, head: str, state: str, description: str, url: str = "") -> dict:
+        payload = {"state": state, "context": STATUS_CONTEXT, "description": description}
+        if url:
+            payload["target_url"] = url
+        return self.request("POST", "/repos/%s/statuses/%s" % (self.repo, head), payload)
 
     def mention_receipt(self, bot_login: str, key: str) -> Optional[dict]:
         """`{"m", "url", "id", "state"}` of the newest bot review whose state marker has

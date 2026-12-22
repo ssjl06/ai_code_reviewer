@@ -41,6 +41,7 @@
       }
     },
     "incomplete_reason": {"type": ["string", "null"]},
-    "diff_reviewed": {"type": "boolean"}
+    "diff_reviewed": {"type": "boolean"},
+    "essential_context_missing": {"type": "boolean", "description": "True when missing source evidence prevents a reliable conclusion on a material risk."}
   }
 }

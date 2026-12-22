@@ -50,6 +50,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if cli._missing(args, env):
         return cli.main(argv)  # ... and the missing inputs
     gh = GitHub(env["GITHUB_API_URL"], env["AI_REVIEW_BOT_PAT"], env["GITHUB_REPOSITORY"], args.pr)
+    gh.report_mode = cfg["publish_mode"] == "report"
+    gh.compact_mode = cfg["publish_mode"] == "compact"
+    gh.include_report_state = True
     try:
         pr = gh.get_pr()
     except GitHubError as e:

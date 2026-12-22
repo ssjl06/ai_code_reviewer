@@ -182,6 +182,23 @@ def main():
         time.sleep(60)
     elif scn == "ok":
         result(sid, structured_output=OUT)
+    elif scn in ("tool_unconfirmed", "tool_recovered", "tool_invalid", "tool_error_resume"):
+        def tool(tid, inp, error):
+            emit({"type": "assistant", "session_id": sid, "message": {"id": tid, "content": [
+                {"type": "tool_use", "id": tid, "name": "Read", "input": inp}]}})
+            emit({"type": "user", "session_id": sid, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": tid, "is_error": error, "content": "File not found" if error else "ok"}]}})
+        inp = {"file_path": "" if scn == "tool_invalid" else "src/k.cu"}
+        tool("t1", inp, True)
+        if scn == "tool_recovered":
+            tool("t2", inp, False)
+        if scn == "tool_error_resume":
+            result(sid, "error_max_turns")
+        else:
+            result(sid, structured_output=dict(_silent(), summary="커널 호출 관계와 배열 접근을 확인했다."))
+    elif scn == "essential_missing":
+        result(sid, structured_output=dict(_silent(), essential_context_missing=True,
+                                           incomplete_reason="호출부의 실제 수명 계약을 확인하지 못함"))
     elif scn == "noted":
         result(sid, structured_output=dict(OUT, incomplete_reason="탐색 예산 부족"))
     elif scn == "unreviewed":

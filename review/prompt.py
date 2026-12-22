@@ -25,6 +25,8 @@ FALLBACK_PROMPT = (
     "언급하지 않는다. 탐색을 멈췄어도 변경 줄은 프롬프트에 있으므로 끝까지 읽고 판단해 findings에 "
     "보고하라(실제 결함 근거가 충분한 것만). 받은 diff와 읽은 코드로 결론을 내고, 사람이 알아야 할 미확인 사항이 있으면 "
     "incomplete_reason에 한국어 한 문장으로 적어라. 없으면 null로 둔다.\n"
+    "중요한 위험의 판단에 필수적인 근거가 없으면 essential_context_missing: true로 보고하라. "
+    "summary에는 실제 확인한 코드와 관계를 적고, PR 전체 판정은 쓰지 마라.\n"
     + DIFF_REVIEWED_RULE + "\n" + KOREAN_RULE
 )
 KOREAN_PROMPT = (

@@ -29,7 +29,10 @@ _CAUSES = {"timeout": "시간 초과", "deadline": "전체 시간 한도 도달"
            "diff not reviewed": "변경 줄을 읽고 판단하지 못함",
            "diff_reviewed missing": "diff_reviewed 필드 누락 또는 불리언 아님",
            "no structured output": "구조화 출력 없음",
-           "invalid output": "출력 형식 오류"}
+           "invalid output": "출력 형식 오류",
+           "essential context missing": "중요한 코드 근거 미확인",
+           "tool evidence unconfirmed": "탐색 도구 실패 복구 또는 결과 수신 미확인",
+           "stream parse error": "리뷰 스트림 처리 오류"}
 
 
 def severity_label(sev) -> str:
@@ -137,6 +140,8 @@ def _reason(review: dict) -> str:
         return "이전 차단 지적 확인 필요"
     if review.get("incomplete"):
         return "리뷰 미완료 조각 있음"
+    if review.get("recheck_pending"):
+        return "기존 이슈 재검토 미완료"
     # only the gaps that count (`aggregate.merge`): a recheck-only file does not
     gaps = review.get("gaps")
     if any(gaps is None or p in gaps for p in review.get("skipped") or ()):
@@ -145,6 +150,8 @@ def _reason(review: dict) -> str:
         return "잘린 변경 있음 (조각 크기 한도)"
     if review.get("cut"):
         return "줄이 너무 길어 일부만 검토한 파일: " + _paths(review["cut"])
+    if (review.get("coverage") or {}).get("status") in ("PARTIAL", "FAILED"):
+        return "검토 수행 상태 불완전"
     return "차단 사유 없음"
 
 
@@ -184,14 +191,14 @@ def remaining_list(issues: list, budget=None) -> str:
         row = "- [%s · %s%s] `%s` `%s:%s` %s" % (
             severity_label(i.get("severity") or "미분류"), state, flag,
             i.get("id", "-"), i.get("file", ""), i.get("line", "?"), title)
-        note = " ".join((i.get("note") or "").split())[:120]
+        note = " ".join((i.get("note") or i.get("excerpt") or "").split())[:200]
         if note:
             row += " — " + note
         rows.append(_safe(row))
     result = _ACTIVE_HEAD
     for n, row in enumerate(rows):
-        suffix = "\n외 %d건 (전체 목록: Actions artifact open-issues.json)" % (len(rows) - n)
-        tail = ("\n외 %d건 (전체 목록: Actions artifact open-issues.json)" %
+        suffix = "\n외 %d건 (전체 목록: 실행 결과 open-issues.json)" % (len(rows) - n)
+        tail = ("\n외 %d건 (전체 목록: 실행 결과 open-issues.json)" %
                 (len(rows) - n - 1)) if n + 1 < len(rows) else ""
         if budget is not None and len(result) + len(row) + len(tail) + 1 > budget:
             return result + suffix if len(result) + len(suffix) <= budget else suffix.strip()
@@ -268,11 +275,23 @@ def _sections(review: dict, body_only: list, meta: dict, state: dict = None,
                                 " (이슈 %s 근처)" % f["near_closed"] if f.get("near_closed") else "")
             for f in check))
     if body_only:
-        secs.append("### inline으로 달 수 없는 지적\n" + "\n\n".join(
+        heading = "### 이번 신규 지적 (상세)" if meta.get("publish_mode") in ("report", "compact") else "### inline으로 달 수 없는 지적"
+        secs.append(heading + "\n" + "\n\n".join(
             "`%s:%s`\n%s" % (f["file"], f["line"], render_inline(f)) for f in body_only))
     quality = review.get("quality") or {}
     if quality.get("suppressed"):
         secs.append("근거 검증으로 새 지적 후보 %d건 제외 (실행 로그 quality-audit 및 quality.json에 기록)" % quality["suppressed"])
+    cov = review.get("coverage")
+    if cov:
+        # Bounded model-reported checks; not the authoritative verdict or coverage.
+        notes = [n for n in cov["notes"] if n["summary"]]
+        if notes:
+            lines = ["### 주요 검토 내용 (모델 보고 · 조각별, 전체 판정 아님)"]
+            lines += ["- c%d: %s" % (n["chunk"], " ".join(n["summary"].split())[:300])
+                      for n in notes[:6]]
+            if len(notes) > 6:
+                lines.append("외 %d개 조각 (실행 로그 coverage-audit 참조)" % (len(notes) - 6))
+            secs.append("\n".join(lines))
     if review.get("chunk_notes"):
         secs.append("### 조각별 요약 (검토 상태)\n" + "\n\n".join(
             "- " + s for s in review["chunk_notes"]))
@@ -300,6 +319,21 @@ def render_body(review: dict, body_only: list, meta: dict, state: dict) -> str:
 
     issues = report.from_review(review)
     head = _safe(_head(review))
+    if meta.get("publish_mode") == "report":
+        head += "\n\nAI 판정은 별도 Commit Status로 게시합니다. GitHub의 사람 승인 및 CI 검사를 대체하지 않습니다."
+    cov = review.get("coverage")
+    if cov:
+        t = cov["tool_health"]
+        head += ("\n\n**검토 수행 상태: %s** · 대상 파일 %d/%d · 완료 조각 %d/%d"
+                 "\n\n도구 오류 %d (동일 호출 성공으로 복구 %d · 가드 거부 %d · 잘못된 입력 %d · 복구 미확인 %d) · 응답 미수신 %d"
+                 "\n\nCommit: `%s` · 정적 코드 검토만 수행 (빌드/테스트 결과와 별도)"
+                 % (cov["status"], len(cov["complete_files"]), cov["target_files"],
+                    cov["complete_chunks"], cov["chunks"], t["errors"], t["recovered"],
+                    t["denied"], t["invalid"], t["unconfirmed"], t["pending"], meta.get("head", state.get("sha", ""))))
+    evidence = state.get("review_evidence")
+    if evidence and cov and not cov["chunks"]:
+        head += _safe("\n\n**이전 자동 검토 (Commit %s · 모델 보고 포함)**\n%s" %
+                      (evidence["sha"], evidence["text"]))
     active = remaining_list(issues)
 
     def build(**kw):

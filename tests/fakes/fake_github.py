@@ -16,6 +16,7 @@ class FakeGitHub(CommentsMixin):
     def __init__(self, base, head, title="PR 제목", login="ai-bot"):
         self.base, self._head, self.title, self.login = base, head, title, login
         self.reviews, self.posted, self.dismissed, self.requests = [], [], [], []
+        self.statuses = []
         self.events = []  # issue events; a dismissal adds a `review_dismissed` one
         self.issue_comments, self.review_comments = [], []
         self.permissions = {}  # login -> permission; others answer 404
@@ -62,7 +63,7 @@ class FakeGitHub(CommentsMixin):
                         payload = fake.page(payload, query)
                 self._send(code, payload)
 
-            do_GET = do_POST = do_PUT = _handle
+            do_GET = do_POST = do_PUT = do_PATCH = _handle
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = "http://127.0.0.1:%d" % self.server.server_address[1]
@@ -166,6 +167,18 @@ class FakeGitHub(CommentsMixin):
             return 404, {"message": "Not Found"}
         if method == "POST" and path == ISSUE_COMMENTS:
             return self._reply(body, {})
+        m = re.match(r"/repos/o/r/issues/comments/(\d+)$", path)
+        if method == "PATCH" and m:
+            c = next((c for c in self.issue_comments if c["id"] == int(m.group(1))), None)
+            if c is None or c["user"]["login"] != self.login:
+                return 404, {"message": "Not Found"}
+            c["body"] = body["body"]
+            c["updated_at"] = self.now()
+            return 200, c
+        m = re.match(r"/repos/o/r/statuses/([a-zA-Z0-9]+)$", path)
+        if method == "POST" and m:
+            self.statuses.append(dict(body, sha=m.group(1)))
+            return 200, self.statuses[-1]
         m = re.match(re.escape(PR) + r"/comments/(\d+)/replies$", path)
         if method == "POST" and m:
             root = next((c for c in self.review_comments if c["id"] == int(m.group(1))), None)

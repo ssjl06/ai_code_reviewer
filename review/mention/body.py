@@ -112,6 +112,10 @@ def mention_review(author: str, url: str, answer: str, state: dict, event: str, 
         issues = report.from_state(state, (f["id"] for f in findings))
     head = "## 🤖 AI Code Review — %s\n**판정 근거:** %s\n\n@%s의 코멘트(%s)를 반영한 리뷰\n\n%s" % (
         _HEADS[event], _reason(event, issues), author, url, remaining_summary(issues))
+    evidence = state.get("review_evidence")
+    if evidence:
+        head += "\n\n### 최근 자동 검토 (Commit %s · 모델 보고 포함)\n%s" % (
+            evidence["sha"], evidence["text"])
     marker = state_marker(state)
 
     def build(extra: List[str]) -> str:

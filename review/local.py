@@ -135,7 +135,8 @@ def _result(out, repo, base, head, args, rc, policy):
             result.update(event=event, exit_code={"APPROVE": 0, "REQUEST_CHANGES": 3,
                                                    "COMMENT": 4}[event],
                           counts=snapshot["counts"], complete=snapshot["complete"],
-                          approvable=snapshot["approvable"], mode=snapshot["mode"])
+                          approvable=snapshot["approvable"], mode=snapshot["mode"],
+                          coverage=snapshot.get("coverage"))
     except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired):
         result["reason"] = ("no valid fresh result; check engine logs, "
                             "or rerun without --previous-run if skipped")

@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from review.claude_cmd import REVIEW, SessionKind, build_command, build_env
 from review.hooks.guard import DENY_STOP_FILE, STOP_FILE, TIME_STOP_FILE
 from review.prompt import SUBMIT_PROMPT
-from review.stream_log import StreamLogger
+from review.stream_log import StreamLogger, tool_health
 from review.validate import extract_output  # re-exported: the review kind's extract
 
 TIME_RESERVE_S = 300  # exploring stops this long before the chunk limit: one LLM call in flight
@@ -42,6 +42,8 @@ def run_process(cmd, env, cwd, stdin_text, timeout_s, logger, tee_path=None, inf
             try:
                 logger.feed(line)
             except Exception as e:  # a parser bug must not stop draining stdout
+                if info is not None:
+                    info["stream_parse_error"] = True
                 if not logged:
                     logged = True
                     print("[runner] stream parse error: %s: %s" % (type(e).__name__, e),
@@ -100,6 +102,13 @@ def _finish(idx, out, stats, sid, error):
         return _result(idx, "partial", out, stats, sid, "diff_reviewed missing")
     if out.get("diff_reviewed") is not True:
         return _result(idx, "partial", out, stats, sid, "diff not reviewed")
+    health = stats.get("tool_health") or {}
+    if out.get("essential_context_missing") is True:
+        return _result(idx, "partial", out, stats, sid, "essential context missing")
+    if health.get("unconfirmed") or health.get("pending"):
+        return _result(idx, "partial", out, stats, sid, "tool evidence unconfirmed")
+    if stats.get("stream_parse_error"):
+        return _result(idx, "partial", out, stats, sid, "stream parse error")
     return _result(idx, "ok", out, stats, sid, error)
 
 
@@ -220,8 +229,18 @@ def _run_chunk(chunk, prompt, total, cfg, paths, base_env, timeout_s=None, deadl
         return _finish(idx, out, stats, sid, error) if kind.needs_diff_reviewed \
             else _result(idx, "ok", out, stats, sid, error)
 
+    attempts = []
+
     def attempt(cmd, text, limit, run_env=env):
         st, out, sid, stats, info = _attempt(chunk, total, paths, cmd, text, limit, run_env, kind)
+        attempts.append(dict(stats, stream_parse_error=bool(info.get("stream_parse_error"))))
+        # Conclusion-only resumes must not erase the first session's exploration failures.
+        stats = dict(stats)
+        for key in ("turns", "llm_s", "tool_s", "tool_calls", "denied", "in_tokens", "out_tokens"):
+            stats[key] = sum(a.get(key, 0) for a in attempts)
+        stats["tool_events"] = [e for a in attempts for e in a.get("tool_events", [])]
+        stats["tool_health"] = tool_health(stats["tool_events"])
+        stats["stream_parse_error"] = any(a["stream_parse_error"] for a in attempts)
         stats["wall_s"] = time.monotonic() - t0
         return st, out, sid, stats, info
 

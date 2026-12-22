@@ -25,6 +25,7 @@
   "mention_since": "",
   "mention_head_tries": 10,
   "mention_head_delay_s": 3,
+  "publish_mode": "native",
   "quality_mode": "shadow",
   "quality_min_changed_lines": 1000,
   "quality_context_chars": 12000,
