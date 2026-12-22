@@ -84,6 +84,8 @@ def normalize_output(obj: Any) -> Optional[dict]:
                                   if p is not None],
             "incomplete_reason": reason if isinstance(reason, str) else None,
             "diff_reviewed": reviewed is True}  # only an explicit boolean true counts
+    if obj.get("essential_context_missing") is True:
+        out["essential_context_missing"] = True
     if not isinstance(reviewed, bool):
         out["diff_reviewed_invalid"] = True  # missing / null / not a boolean, not the model's false
     return out
@@ -199,6 +201,11 @@ def normalize_state(state: Any) -> Optional[dict]:
            "approvable": state.get("approvable") is True,
            "unclear": ([x for x in state["unclear"] if isinstance(x, str)]
                        if isinstance(state.get("unclear"), list) else None)}  # None: an old marker
+    if isinstance(state.get("review_base"), str):
+        out["review_base"] = state["review_base"]
+    evidence = state.get("review_evidence")
+    if isinstance(evidence, dict) and isinstance(evidence.get("sha"), str) and isinstance(evidence.get("text"), str):
+        out["review_evidence"] = {"sha": evidence["sha"][:64], "text": evidence["text"][:1200]}
     m = normalize_receipt(state.get("m"))
     if m is not None:
         out["m"] = m

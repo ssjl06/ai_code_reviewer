@@ -554,3 +554,68 @@ Things that are **not** provided:
 - There is no manual "full re-review" trigger.
 - An issue missed in an earlier review is not raised again unless its lines change.
 - Merging is not gated by the bot alone. Use branch protection with a human approval.
+
+### Review execution evidence and quiet publication
+
+The report now distinguishes the defect verdict (`APPROVE`, `REQUEST_CHANGES`,
+`COMMENT`) from execution coverage. `COMPLETE` means the scheduled target
+chunks returned usable results and passed execution checks, **not** that all
+possible defects were found. `PARTIAL` means some evidence/coverage was missing;
+`FAILED` means no usable chunk result; `NO_TARGETS` means no reviewable changes;
+`CARRIED_FORWARD` means a same-head waiver settled the prior ledger without a
+new model call. An incomplete run cannot approve, but confirmed blocking
+findings still request changes. Build/test results are separate.
+
+The runner counts tool-result failures across exploration and conclusion attempts.
+Only a successful retry of an identical tool/input is counted as recovered.
+A different path/tool may be a useful alternative, but is not automatically
+proof of recovery. Unconfirmed valid exploration errors, missing tool results,
+a stream processing error, or an explicit `essential_context_missing: true`
+make the chunk partial (its findings remain eligible but its lines are not
+marked seen). Invalid empty inputs and guard denials are counted separately
+and do not alone withhold approval. Model-reported limitations are visible;
+a nonessential note alone is not a failure. Read the unabridged coverage and
+model summaries in `open-issues.json`, `local-result.json`, and the
+`coverage-audit` Actions log line (no artifact service needed). A bounded
+model-reported check summary is included in the PR report, separately from the
+authoritative issue counts. These are execution indicators, not a correctness proof.
+
+**Low-noise modes** (default: `native`):
+- `compact`: one mutable report, no automatic inline threads. Retains a small
+  native review receipt with the existing APPROVE/REQUEST_CHANGES/COMMENT and
+  hidden ledger for each reviewed head. Recommended first for existing GHES
+  installations and merge queues; the existing native review gate remains.
+- `report`: one mutable report, no automatic native reviews or inline threads;
+  uses a separate commit-status gate. Requires the deployment steps below.
+
+Set `publish_mode=compact` or `publish_mode=report`.
+With the updated installed workflow, set repository variable
+`AI_REVIEW_PUBLISH_MODE=compact` (or `report`); for manual runs use
+`--set publish_mode=compact` (or `report`).
+In report mode the bot creates one PR conversation comment and updates it in place on subsequent
+pushes; no new inline comments or submitted native reviews are posted by the
+automatic review phase. Its hidden ledger persists all known unresolved issues;
+older findings retain a bounded excerpt when the marker budget permits. Explicit
+bot mentions still use the normal reply and a native COMMENT receipt when they
+change the ledger, and refresh the report. Use `@bot /철회 <issue-id>` for a
+withdrawal when there is no inline thread. Existing historical comments are
+not deleted. A fresh run checks head and base before publishing; a superseded
+run must not mark a different head successful.
+
+**Deployment:** native mode stays the default to avoid silently removing an
+existing merge gate. Report mode uses a separate commit status,
+`ai-review/decision` (pending while running, success only on APPROVE, failure
+on COMMENT or REQUEST_CHANGES). Grant the bot PAT commit-status write and PR
+comment permissions; configure that exact required status in branch protection
+**before** switching, and retain required human/CODEOWNERS approvals, build/test
+and security checks. The status is keyed by commit SHA (as GitHub statuses are),
+not by PR/base; do not rely on it alone if the same head is used in multiple PRs
+against different bases. A base change detected by a new run forces coverage to
+be recomputed. This workflow does not publish a decision on synthetic merge-group
+SHAs; test and integrate separately before requiring this context in a merge
+queue. On switching back to native, the next review imports the report ledger and
+recomputes coverage rather than reusing a status approval. Coordinate removing
+the required status only once the native gate is restored; historical report
+comments may remain visible with their last report-mode result. For a local preview, use
+`python3 -m review.local --base origin/main --set publish_mode=report`; this
+uses the same coverage and verdict logic without GitHub writes.

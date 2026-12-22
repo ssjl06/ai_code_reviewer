@@ -57,6 +57,10 @@ def marker_state(state: dict, m: dict) -> dict:
         st["cut"] = dict(state["cut"])
     if state.get("unclear") is not None:
         st["unclear"] = list(state["unclear"])
+    if state.get("review_base"):
+        st["review_base"] = state["review_base"]
+    if state.get("review_evidence"):
+        st["review_evidence"] = state["review_evidence"]
     st["m"] = m
     return fit_state(st, partial=set(state["seen"]))
 

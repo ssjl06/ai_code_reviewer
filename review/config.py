@@ -57,6 +57,8 @@ def load_config(
         overrides = _drop_retired(overrides)
         _check_known(config, overrides)
         config.update(overrides)
+    if config["publish_mode"] not in ("native", "compact", "report"):
+        raise ValueError("publish_mode must be native, compact or report")
     _validate_quality(config)
     return _fit_turns(config)
 

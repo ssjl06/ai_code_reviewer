@@ -5,7 +5,7 @@ import time
 from typing import Optional
 
 from review import scope as sc
-from review import report
+from review import report, publish_report
 from review.github_api import GitHubError, PostUnknown, retry_post
 from review.mention import body
 from review.mention.ledger import apply_changes, ledger_event, marker_state
@@ -89,6 +89,8 @@ def _draft(ph, m: dict, out: dict, plan: dict, new: dict, effect: dict,
     current = sc.determine(ph.repo, base, ph.head, nst, ph.cfg)["mode"] == "unchanged"
     blocking = {f["id"] for f in plan["findings"] if f.get("blocking")}
     added_blocking = bool(effect["up"]) or any(i in blocking for i in effect["n"])
+    if ph.gh.report_mode and (nst.get("review_base") != base or nst["sha"] != ph.head):
+        current = False
     event = ledger_event(nst, current, added_blocking)
     findings = [f for f in plan["findings"] if f["id"] in effect["n"]]
     comments = [{"path": f["file"], "line": f["line"], "side": "RIGHT",
@@ -127,8 +129,13 @@ def mention_review(ph, n: int, m: dict, out: dict, plan: dict, new: dict, effect
         _note(n, HEAD_MOVED)  # a review on a commit the API does not show is refused
         return {"status": "moved", "summary": summary}
     try:
+        if ph.gh.report_mode:
+            publish_report.begin(ph.gh, ph.head, base)
         posted = retry_post(
-            lambda: ph.gh.post_with_fallback(ph.head, d["event"], d["text"], d["comments"],
+            lambda: ph.gh.post_with_fallback(ph.head,
+                                             "COMMENT" if ph.gh.report_mode else d["event"],
+                                             d["fallback"] if ph.gh.report_mode else d["text"],
+                                             [] if ph.gh.report_mode else d["comments"],
                                              d["fallback"]),
             lambda: ph.gh.mention_receipt(ph.bot, m["key"]))
     except PostUnknown as e:
@@ -147,8 +154,22 @@ def mention_review(ph, n: int, m: dict, out: dict, plan: dict, new: dict, effect
         _note(n, "잔여 이슈 artifact 기록 실패: %s" % e)
     _note(n, "언급 리뷰 게시 완료: %s %s" % (d["event"],
                                        posted.get("html_url") or posted.get("url")))
-    if d["event"] == "APPROVE" and not dismiss(ph, n):
-        return {"status": "failed", "summary": summary}  # the next run dismisses, then replies
+    if ph.gh.report_mode:
+        try:
+            publish_report.publish(ph.gh, ph.bot, ph.head, base, d["event"], d["fallback"])
+        except GitHubError as e:
+            _note(n, "언급 리포트/상태 갱신 실패: %s" % e)
+            return {"status": "failed", "summary": summary}
+    else:
+        if d["event"] == "APPROVE" and not dismiss(ph, n):
+            return {"status": "failed", "summary": summary}  # the next run dismisses, then replies
+        if ph.gh.compact_mode:
+            try:
+                ph.gh.assert_current(ph.head, base)
+                ph.gh.upsert_report(ph.bot, d["fallback"])
+            except GitHubError as e:
+                _note(n, "언급 리포트 갱신 실패: %s" % e)
+                return {"status": "failed", "summary": summary}
     return {"status": "posted", "summary": summary}
 
 

@@ -1,6 +1,7 @@
 """Turn Claude Code stream-json stdout lines into timed, human-readable log lines."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import threading
@@ -47,6 +48,43 @@ def _content_text(content):
     return "" if content is None else str(content)
 
 
+_EXPLORE = {"Read": "file_path", "Grep": "pattern", "Glob": "pattern", "Bash": "command"}
+
+
+def _tool_key(name, inp):
+    """Opaque retry identity, not the actual tool arguments (which can contain code)."""
+    valid = (name in _EXPLORE and isinstance(inp, dict)
+             and isinstance(inp.get(_EXPLORE[name]), str)
+             and bool(inp[_EXPLORE[name]].strip()))
+    key = hashlib.sha256(json.dumps([name, inp], sort_keys=True,
+                                    ensure_ascii=True).encode()).hexdigest()
+    return key, valid
+
+
+def tool_health(events):
+    """Only an identical successful call proves a retry in this telemetry.
+    Other tool successes are useful exploration, not proof of recovery."""
+    errors, recovered, invalid, denied = 0, 0, 0, 0
+    unresolved = {}
+    pending = 0
+    for e in events:
+        outcome = e["outcome"]
+        if outcome == "pending":
+            pending += int(e["valid"])
+        elif outcome == "success":
+            recovered += unresolved.pop(e["key"], 0)
+        else:
+            errors += 1
+            if outcome == "denied":
+                denied += 1
+            elif not e["valid"]:
+                invalid += 1
+            else:
+                unresolved[e["key"]] = unresolved.get(e["key"], 0) + 1
+    return {"errors": errors, "recovered": recovered, "denied": denied,
+            "invalid": invalid, "unconfirmed": sum(unresolved.values()), "pending": pending}
+
+
 class StreamLogger:
     def __init__(self, label, out=sys.stdout, clock=time.monotonic,
                  now=lambda: time.strftime("%H:%M:%S")):
@@ -57,6 +95,8 @@ class StreamLogger:
         self._seen = {}      # message id -> True
         self._tools = {}     # tool_use id -> (n, name, clock)
         self._n_tools = 0
+        self._tool_events = []
+        self._tool_ids = set()
         self._s = {"turns": 0, "llm_s": 0.0, "tool_s": 0.0, "tool_calls": 0, "denied": 0,
                    "in_tokens": 0, "out_tokens": 0, "wall_s": 0.0, "result": None}
 
@@ -109,9 +149,17 @@ class StreamLogger:
         self._mark = t
         for b in msg.get("content") or []:
             if isinstance(b, dict) and b.get("type") == "tool_use":
+                tid = b.get("id")
+                if tid in self._tool_ids:
+                    continue
+                self._tool_ids.add(tid)
                 self._n_tools += 1
                 self._s["tool_calls"] += 1
-                self._tools[b.get("id")] = (self._n_tools, b.get("name", "?"), t)
+                name = b.get("name", "?")
+                key, valid = _tool_key(name, b.get("input"))
+                event = {"key": key, "valid": valid, "outcome": "pending"}
+                self._tool_events.append(event)
+                self._tools[tid] = (self._n_tools, name, t, event)
                 self._p("▶ T%d %s  %s" % (self._n_tools, b.get("name", "?"),
                                           _summarize(b.get("name"), b.get("input"))))
 
@@ -120,17 +168,21 @@ class StreamLogger:
         for b in content if isinstance(content, list) else []:
             if not isinstance(b, dict) or b.get("type") != "tool_result":
                 continue
-            n, name, t_use = self._tools.pop(b.get("tool_use_id"), ("?", "?", t))
+            n, name, t_use, event = self._tools.pop(b.get("tool_use_id"), ("?", "?", t, None))
             dt = t - t_use
             self._s["tool_s"] += dt
             text = _content_text(b.get("content"))
             if b.get("is_error"):
                 guard = any(m in text for m in _GUARD_MARKERS)
+                if event is not None:
+                    event["outcome"] = "denied" if guard else "error"
                 if guard:
                     self._s["denied"] += 1
                 self._p("✖ T%s %s  %.1fs  %s: %s" % (n, name, dt, "denied" if guard else "error",
                                                     _trunc(text)))
             else:
+                if event is not None:
+                    event["outcome"] = "success"
                 self._p("✔ T%s %s  %.1fs  %d lines" % (n, name, dt, len(text.splitlines())))
         self._mark = t
 
@@ -156,5 +208,7 @@ class StreamLogger:
 
     def stats(self):
         s = dict(self._s)
+        s["tool_events"] = [dict(e) for e in self._tool_events]
+        s["tool_health"] = tool_health(s["tool_events"])
         s["wall_s"] = self._wall if self._wall is not None else self._last - self._t0
         return s

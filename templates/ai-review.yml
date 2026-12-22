@@ -27,6 +27,8 @@ env:
   AI_REVIEW_MODEL: deepseek-v4-flash
   MAX_CHUNKS: 40
   CONCURRENCY: 3
+  # Enable report mode only after configuring ai-review/decision as a required status.
+  AI_REVIEW_PUBLISH_MODE: ${{ vars.AI_REVIEW_PUBLISH_MODE || 'native' }}
   # Mentions older than this (UTC, ISO 8601) are ignored: set it to the installation time.
   MENTION_SINCE: ""
   PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
@@ -88,7 +90,8 @@ jobs:
           cd .github/ai-review
           python3 -E -s -m review --repo "$GITHUB_WORKSPACE" \
             --pr "$PR_NUMBER" \
-            --set max_chunks="$MAX_CHUNKS" --set concurrency="$CONCURRENCY"
+            --set max_chunks="$MAX_CHUNKS" --set concurrency="$CONCURRENCY" \
+            --set publish_mode="$AI_REVIEW_PUBLISH_MODE"
 
       - name: Upload review artifacts
         if: always()
