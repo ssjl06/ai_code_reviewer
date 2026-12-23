@@ -27,7 +27,16 @@ class MentionCommandTest(MentionBase):
         self.assertIn("**반영:** 철회 %s" % fid, reply["body"])
         self.assertTrue(reply["body"].startswith("> @\u200bai-bot /철회 %s 테스트 코드라" % fid))
         self.assertEqual(len(self.mention_calls()), 1)
+        self.assertEqual(self.mention_calls()[0]["effort"], "high")
         self.assertIn("[m1]", self.stdout)
+
+    def test_auto_effort_for_acknowledgment_and_judgment(self):
+        self.reviewed()
+        self.mention("@ai-bot 고마워!")
+        self.mention("@ai-bot 이건 왜 문제야?")
+        self.script(mention=[{"out": answer("확인했습니다.")}])
+        self.assertEqual(self.run_phases(), 0, self.stdout + self.stderr)
+        self.assertEqual([c["effort"] for c in self.mention_calls()], ["low", "high"])
 
     def test_negated_plain_words_do_not_withdraw(self):
         self.reviewed()

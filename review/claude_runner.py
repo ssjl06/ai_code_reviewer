@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
 from review.claude_cmd import REVIEW, SessionKind, build_command, build_env
+from review.effort import ENV_KEY, select_effort, with_effort
 from review.hooks.guard import DENY_STOP_FILE, STOP_FILE, TIME_STOP_FILE
 from review.prompt import SUBMIT_PROMPT
 from review.stream_log import StreamLogger, tool_health
@@ -196,14 +197,16 @@ def run_chunk(chunk, prompt, total, cfg, paths, base_env, timeout_s=None, deadli
             pass
 
 
-def _chunk_env(chunk, cfg, paths, base_env, kind: SessionKind = REVIEW):
+def _chunk_env(chunk, cfg, paths, base_env, kind: SessionKind = REVIEW, effort_key=None):
     """The session's child env and state dir; a resume needs the config dir of its session."""
     cdir = _session_dir(chunk, paths, kind)
     state, conf = os.path.join(cdir, "state"), os.path.join(cdir, "config")
     for d in (state, conf):
         os.makedirs(d, exist_ok=True)
     cfg = dict(cfg, explore_budget=cfg[kind.explore_key])
-    return build_env(cfg, paths["repo"], state, conf, base_env), state
+    primary = select_effort(cfg, kind.effort_key, chunk)
+    level = (select_effort(cfg, effort_key, chunk, parent=primary) if effort_key else primary)
+    return build_env(cfg, paths["repo"], state, conf, base_env, effort=level), state
 
 
 def _attempt(chunk, total, paths, cmd, text, limit, env, kind: SessionKind = REVIEW):
@@ -211,8 +214,9 @@ def _attempt(chunk, total, paths, cmd, text, limit, env, kind: SessionKind = REV
     idx = chunk["index"]
     log, info = StreamLogger("%s%d" % (kind.label, idx + 1), out=sys.stdout), {}
     of = "%d/%d" % (idx + 1, total) if total else "%d" % (idx + 1)  # no ratio when unknown
-    log.start("chunk %s  files=%d  diff=%.1fk tok"
-              % (of, len(chunk["files"]), chunk["est_tokens"] / 1000.0))
+    log.start("chunk %s  files=%d  diff=%.1fk tok  effort=%s"
+              % (of, len(chunk["files"]), chunk["est_tokens"] / 1000.0,
+                 env.get(ENV_KEY, "default")))
     tee = os.path.join(_session_dir(chunk, paths, kind), "stream.jsonl")
     st = run_process(cmd, env, paths["repo"], text, limit, log, tee, info)
     out = kind.extract(log.stats()["result"])
@@ -263,15 +267,18 @@ def _run_chunk(chunk, prompt, total, cfg, paths, base_env, timeout_s=None, deadl
     limit = end - time.monotonic()
     if limit <= 0.5:
         return _result(idx, "incomplete", None, stats, sid, error + " → deadline")
+    resume_env = with_effort(env, select_effort(cfg, "conclusion_effort", chunk,
+                                               parent=env.get(ENV_KEY, "default")))
     st2, out, sid2, stats2, _ = attempt(build_command(cfg, paths["agents_file"], sid, kind),
-                                        kind.fallback_prompt, limit)
+                                        kind.fallback_prompt, limit, resume_env)
     if out:  # the Korean pass must resume the session that holds this answer
         return done(out, stats2, sid2 or sid, error)
     cause2, limit = _cause(st2, stats2), end - time.monotonic()
     if cause2 in _PROSE_CAUSES and limit > 0.5:
         # the session ended by itself in prose: say the answer was not received, ask once more
+        submit_env = with_effort(env, select_effort(cfg, "submit_effort", chunk))
         st3, out, sid3, stats3, _ = attempt(
-            build_command(cfg, paths["agents_file"], sid2 or sid, kind), SUBMIT_PROMPT, limit)
+            build_command(cfg, paths["agents_file"], sid2 or sid, kind), SUBMIT_PROMPT, limit, submit_env)
         if out:
             return done(out, stats3, sid3 or sid2 or sid, error)
         stats2, cause2 = stats3, _cause(st3, stats3)
@@ -279,14 +286,14 @@ def _run_chunk(chunk, prompt, total, cfg, paths, base_env, timeout_s=None, deadl
 
 
 def resume_ask(result, chunk, prompt, cfg, paths, base_env, kind: SessionKind,
-               deadline: float) -> Optional[dict]:
+               deadline: float, effort_key: str = "conclusion_effort") -> Optional[dict]:
     """Ask `prompt` on the session of `result` with no tools (4 turns), within the monotonic
     `deadline`; the extracted output, or None (no session, no time, no usable answer)."""
     sid = result.get("session_id")
     limit = deadline - time.monotonic()
     if not sid or limit <= 0.5:
         return None
-    env, _ = _chunk_env(chunk, cfg, paths, base_env, kind)
+    env, _ = _chunk_env(chunk, cfg, paths, base_env, kind, effort_key)
     return _attempt(chunk, None, paths, build_command(cfg, paths["agents_file"], sid, kind),
                     prompt, limit, env, kind)[1]
 
@@ -307,7 +314,7 @@ def reask_korean(r, chunk, cfg, paths, base_env, kind: SessionKind, deadline, to
             note("시간 부족 — 한국어 재요청 생략, 원문 유지")
             return r
         t0 = time.monotonic()
-        env, _ = _chunk_env(chunk, cfg, paths, base_env, kind)
+        env, _ = _chunk_env(chunk, cfg, paths, base_env, kind, "summary_effort")
         new = _attempt(chunk, total, paths,
                        build_command(cfg, paths["agents_file"], r["session_id"], kind),
                        kind.korean_prompt, limit, env, kind)[1]

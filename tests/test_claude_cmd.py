@@ -86,6 +86,14 @@ class ClaudeCmdTest(unittest.TestCase):
                   "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"):
             self.assertEqual(e[k], "1")
 
+    def test_effort_is_explicit_and_not_inherited_from_parent(self):
+        base = dict(LLM, CLAUDE_CODE_EFFORT_LEVEL="max")
+        self.assertEqual(build_env(CFG, "/repo", "/s", "/c", base, effort="low")
+                         ["CLAUDE_CODE_EFFORT_LEVEL"], "low")
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL",
+                         build_env(CFG, "/repo", "/s", "/c", base, effort="default"))
+        self.assertEqual(base["CLAUDE_CODE_EFFORT_LEVEL"], "max")
+
     def test_env_requires_llm(self):
         with self.assertRaises(ValueError):
             build_env(CFG, "/repo", "/s", "/c", {"PATH": "/bin"})

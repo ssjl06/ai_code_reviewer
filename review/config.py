@@ -5,6 +5,8 @@ import os
 import sys
 from typing import Any, Dict, Optional
 
+from review.effort import validate_effort
+
 # Absolute path of the kit root (the parent of the `review/` package).
 KIT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULTS_PATH = os.path.join(KIT_DIR, "config", "defaults.json")
@@ -60,6 +62,7 @@ def load_config(
     if config["publish_mode"] not in ("native", "compact", "report"):
         raise ValueError("publish_mode must be native, compact or report")
     _validate_quality(config)
+    validate_effort(config)
     return _fit_turns(config)
 
 

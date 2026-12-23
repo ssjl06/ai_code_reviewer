@@ -9,6 +9,7 @@ from typing import List, Optional
 from review.claude_cmd import MENTION
 from review.claude_runner import reask_korean, run_chunk
 from review.diff_split import line_map, parse_unified_diff, reviewable
+from review.effort import simple_mention
 from review.gitutil import blob_id, diff_text, read_blobs
 from review.ledger import CLOSED
 from review.mention import body, context, fetch, guideline, publish, recover
@@ -171,7 +172,8 @@ def _session(ph: Phase, n: int, m: dict, pr: dict, base: str, targets, thread) -
            "title": pr.get("title") or "", "base": (pr.get("base") or {}).get("ref") or "",
            "head": (pr.get("head") or {}).get("ref") or "",
            "budget": cfg["mention_explore_budget"]}
-    chunk = {"index": n - 1, "files": [], "est_tokens": 0}  # label and dir: m<n>, mention-<n>
+    chunk = {"index": n - 1, "files": [], "est_tokens": 0,
+             "simple_mention": simple_mention(m, ph.bot, targets)}  # m<n>, mention-<n>
     r = run_chunk(chunk, context.build_prompt(m, ctx), None, ph.scfg, ph.paths, ph.env,
                   deadline=ph.end(), kind=MENTION)
     r = reask_korean(r, chunk, ph.scfg, ph.paths, ph.env, MENTION, ph.end())

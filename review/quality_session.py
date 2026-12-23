@@ -73,7 +73,8 @@ def _kind(name, extract, label):
     return SessionKind("pr-" + name, os.path.join(KIT_DIR, "config", name + "-schema.json"),
                        extract, "지금까지 확인한 근거만으로 결론을 제출하라. " + SUBMIT_RULE,
                        SUBMIT_RULE, label, False, lambda _: True, lambda a, b: None,
-                       name, "agents-" + name + ".json", "quality_explore_budget", "quality_session_s")
+                       name, "agents-" + name + ".json", "quality_explore_budget", "quality_session_s",
+                       "quality_" + name + "_effort")
 
 
 CONTEXT = _kind("context", _extract_context, "ctx")
