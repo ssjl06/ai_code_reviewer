@@ -4,7 +4,7 @@ from unittest import mock
 
 from review import cli
 from review.render import parse_state
-from tests.test_integration import IntegrationBase, BUGGY, FIXED
+from tests.test_integration import IntegrationBase, BUGGY, FIXED, LINE_ONLY_IN_C1
 
 
 class ReviewReportTest(IntegrationBase):
@@ -31,6 +31,14 @@ class ReviewReportTest(IntegrationBase):
         self.assertEqual(self.gh.statuses[-1]["sha"], self.gh.head)
         self.assertFalse(self.gh.posted)
         self.assertEqual(self.gh.review_comments, [])
+
+    def test_setup_failure_after_begin_clears_pending_status(self):
+        # Local checkout moves past the PR head: report mode's checkout check raises
+        # after begin() already posted pending. The gate must not stay pending.
+        self.add_commit({"src/u.cu": LINE_ONLY_IN_C1 + "\nint moved = 1;\n"})
+        self.assertEqual(self.run_report("silent"), 1)
+        self.assertEqual(self.gh.statuses[-1]["state"], "error")
+        self.assertFalse(self.gh.issue_comments)
 
     def test_report_retry_same_head_recovers_status_without_llm(self):
         self.assertEqual(self.run_report("silent"), 0)
