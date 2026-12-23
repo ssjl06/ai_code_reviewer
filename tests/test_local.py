@@ -71,7 +71,7 @@ class LocalTest(InstallBase):
     def test_effort_override_reaches_local_review(self):
         self.run_local("silent", "--set", "review_effort=low")
         calls = [json.loads(line) for line in Path(self.calls).read_text().splitlines()]
-        self.assertEqual([c["effort"] for c in calls], ["low"])
+        self.assertEqual([c["effort"] for c in calls], ["low", "low"])
 
     def test_unsupported_effort_rejected_locally_before_model_call(self):
         p = self.run_local("silent", "--set", "review_effort=medium", code=2)
@@ -83,7 +83,7 @@ class LocalTest(InstallBase):
         self.run_local("silent", "--set", "review_effort=medium",
                        "--set", 'effort_supported_levels=["low","medium","high","xhigh","max"]')
         calls = [json.loads(line) for line in Path(self.calls).read_text().splitlines()]
-        self.assertEqual([c["effort"] for c in calls], ["medium"])
+        self.assertEqual([c["effort"] for c in calls], ["medium", "low"])
 
     def test_blocker_and_incremental_ledger(self):
         self.run_local("blocking", code=3)

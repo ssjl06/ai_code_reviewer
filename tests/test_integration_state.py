@@ -33,7 +33,8 @@ class IntegrationStateTest(IntegrationBase):
         posted = self.gh.posted[-1]
         self.assertEqual(posted["event"], "COMMENT")
         self.assertIn("AI 리뷰 실패", posted["body"])
-        self.assertIn("### 미완료/실패 원인\n- c1: boom: crashed", posted["body"])
+        self.assertIn("검토 미완료 파일:", posted["body"])
+        self.assertNotIn("boom: crashed", posted["body"].split("<!--")[0])
         st = parse_state(posted["body"])
         self.assertEqual((st["sha"], st["complete"], st["seen"]), (self.C1, False, {}))
 
@@ -41,7 +42,7 @@ class IntegrationStateTest(IntegrationBase):
         self.assertEqual(self.run_main("noted", "--repo", self.R, "--pr", "1"), 0)
         posted = self.gh.posted[-1]
         self.assertEqual(posted["event"], "APPROVE")
-        self.assertIn("(참고: 탐색 예산 부족)", posted["body"])
+        self.assertIn("- 탐색 예산 부족", posted["body"])
         st = parse_state(posted["body"])
         self.assertTrue(st["complete"])
         self.assertTrue(st["seen"] or st["seen_files"])
@@ -50,8 +51,8 @@ class IntegrationStateTest(IntegrationBase):
         self.assertEqual(self.run_main("unreviewed", "--repo", self.R, "--pr", "1"), 0)
         posted = self.gh.posted[-1]
         self.assertEqual(posted["event"], "COMMENT")
-        self.assertIn("리뷰 미완료 조각 있음", posted["body"])
-        self.assertIn("- c1: 변경 줄을 읽고 판단하지 못함", posted["body"])
+        self.assertIn("검토하지 못한 변경 범위 있음", posted["body"])
+        self.assertIn("— 변경 줄을 읽고 판단하지 못함", posted["body"])
         st = parse_state(posted["body"])
         self.assertEqual((st["complete"], st["seen"], st["seen_files"]), (False, {}, {}))
         self.assertEqual(self.run_main("noted", "--repo", self.R, "--pr", "1"), 0)
@@ -62,7 +63,7 @@ class IntegrationStateTest(IntegrationBase):
             self.assertEqual(self.run_main(scn, "--repo", self.R, "--pr", "1"), 0, scn)
             posted = self.gh.posted[-1]
             self.assertEqual(posted["event"], "COMMENT", scn)
-            self.assertIn("- c1: diff_reviewed 필드 누락 또는 불리언 아님", posted["body"])
+            self.assertIn("— diff_reviewed 필드 누락 또는 불리언 아님", posted["body"])
             st = parse_state(posted["body"])
             self.assertEqual((st["complete"], st["seen"], st["seen_files"]), (False, {}, {}), scn)
         self.assertEqual(self.run_main("noted", "--repo", self.R, "--pr", "1"), 0)

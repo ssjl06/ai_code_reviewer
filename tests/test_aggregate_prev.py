@@ -324,7 +324,7 @@ class RecheckOnlyTest(unittest.TestCase):
                                self.SHOWN, skipped=["a.cu"], recheck_only={"a.cu"},
                                left_out=["i2"])
         self.assertEqual((out["event"], out["gaps"]), ("COMMENT", ["a.cu"]))
-        self.assertIn("생략된 파일 있음 (조각 수 한도)", render_body(out, [], META, {"issues": []}))
+        self.assertIn("리뷰 범위 제한으로 생략된 파일 있음", render_body(out, [], META, {"issues": []}))
 
     def test_a_left_out_recheck_keeps_the_run_incomplete(self):
         out = run_recheck_only(resolved_report("i1"), issue("a.cu", 50, id="i1"), self.ONE,

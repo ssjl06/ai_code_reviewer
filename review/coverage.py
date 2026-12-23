@@ -12,6 +12,7 @@ def summarize(scope, chunks, results, review):
     statuses = Counter()
     files = {}
     notes = []
+    file_errors = {}
     tools = Counter()
     for c in chunks:
         r = by_index.get(c["index"], {})
@@ -19,6 +20,8 @@ def summarize(scope, chunks, results, review):
         statuses[status] += 1
         for path in c["files"]:
             files.setdefault(path, []).append(status)
+            if status != "ok":
+                file_errors.setdefault(path, set()).add(r.get("error") or "review incomplete")
         out = r.get("output") or {}
         stats = r.get("stats") or {}
         tools.update(stats.get("tool_health") or {})
@@ -48,17 +51,21 @@ def summarize(scope, chunks, results, review):
             "complete_files": complete_files, "incomplete_files": sorted(expected - set(complete_files)),
             "chunks": len(chunks), "complete_chunks": statuses["ok"],
             "tool_health": {k: tools[k] for k in ("errors", "recovered", "denied", "invalid", "unconfirmed", "pending")},
+            "file_errors": {p: sorted(v) for p, v in sorted(file_errors.items())},
             "notes": notes}
 
 
-def brief(cov):
-    """Bounded last-automatic-run evidence for mention-driven ledger updates."""
-    lines = ["%s · 대상 파일 %d/%d · 완료 조각 %d/%d" % (
-        cov["status"], len(cov["complete_files"]), cov["target_files"],
-        cov["complete_chunks"], cov["chunks"])]
-    t = cov["tool_health"]
-    lines.append("도구 오류 %d · 동일 호출 복구 %d · 복구 미확인 %d · 응답 미수신 %d" %
-                 (t["errors"], t["recovered"], t["unconfirmed"], t["pending"]))
-    lines.extend("c%d: %s" % (n["chunk"], " ".join(n["summary"].split())[:200])
-                 for n in cov["notes"][:4] if n["summary"])
-    return "\n".join(lines)[:1200]
+def brief(cov, summary=None):
+    """Compact, public-facing evidence for later mention-driven ledger updates."""
+    lines = ["%s · 대상 파일 %d/%d" % (
+        cov["status"], len(cov["complete_files"]), cov["target_files"])]
+    checks = (summary or {}).get("checks") or []
+    lines.extend("- " + check for check in checks)
+    return "\n".join(lines)
+
+
+def public_brief(text):
+    """Old markers embed per-chunk notes and tool counts. Do not surface them again."""
+    if " · 완료 조각 " in text:
+        return text.split("\n", 1)[0].split(" · 완료 조각 ", 1)[0]
+    return text

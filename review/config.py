@@ -62,6 +62,9 @@ def load_config(
     if config["publish_mode"] not in ("native", "compact", "report"):
         raise ValueError("publish_mode must be native, compact or report")
     _validate_quality(config)
+    seconds = config["final_summary_timeout_s"]
+    if type(seconds) is not int or not 0 <= seconds <= 300:
+        raise ValueError("final_summary_timeout_s must be an integer in [0, 300]")
     validate_effort(config)
     return _fit_turns(config)
 
