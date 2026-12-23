@@ -98,6 +98,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     deadline = t0 + cfg["deadline_s"]
     out_dir = os.path.abspath(args.out_dir or cu.default_out_dir(env))
     repo = os.path.abspath(args.repo)
+    gh = head = None
+    pending = False
     try:
         gh, base, head, title, description, prev = _inputs(args, env, cfg)
         report_mode = cfg["publish_mode"] == "report"
@@ -109,6 +111,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if gh and report_mode:
             POST_FAILED = True
             publish_report.begin(gh, head, base)
+            pending = True
         if gh and (report_mode or gh.compact_mode):
             if git(repo, "rev-parse", "HEAD").strip() != head or git(repo, "status", "--porcelain", "--untracked-files=no").strip():
                 raise ValueError("compact/report mode requires checkout of the pinned PR head with no tracked changes")
@@ -121,9 +124,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             scope["mode"] = "incremental"
     except GitHubError as e:
         log("GitHub 조회 실패: %s" % e)
+        _clear_report_pending(gh, head, pending)
         return 1
     except (GitError, OSError, ValueError) as e:
         print("ai-review: error: %s" % e, file=sys.stderr, flush=True)
+        _clear_report_pending(gh, head, pending)
         return 1
     try:
         return _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, description, scope)
@@ -137,6 +142,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                 pass
             return report_failure(None, head, e)
         return report_failure(gh, head, e)
+
+
+def _clear_report_pending(gh, head: Optional[str], pending: bool) -> None:
+    """In report mode, a setup failure must not leave the pending gate behind."""
+    if not (gh and head and pending):
+        return
+    try:
+        gh.review_status(head, "error", "AI review execution failed")
+    except GitHubError:
+        pass
 
 
 def _pending(review: dict, ids: List[str]) -> List[str]:
