@@ -40,6 +40,12 @@ class ReviewReportTest(IntegrationBase):
         self.assertEqual(self.gh.statuses[-1]["state"], "error")
         self.assertFalse(self.gh.issue_comments)
 
+    def test_unsupported_effort_is_rejected_before_report_pending(self):
+        self.assertEqual(self.run_report("silent", "--set", "review_effort=medium"), 2)
+        self.assertEqual(self.gh.requests, [])
+        self.assertEqual(self.gh.statuses, [])
+        self.assertFalse(os.path.exists(self.log))
+
     def test_report_retry_same_head_recovers_status_without_llm(self):
         self.assertEqual(self.run_report("silent"), 0)
         self.assertEqual(self.run_report("crash"), 0)

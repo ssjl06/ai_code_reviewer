@@ -263,6 +263,8 @@ def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, descri
         log(WEAK_MSG)
     previous = sc.settle_previous(scope) if settle else scope["previous"]
     recheck, left_out = assign_recheck(chunks, previous, scope["blobs"], cfg)
+    for c in chunks:
+        c["has_rechecks"] = bool(recheck.get(c["index"]))
     only = {t["path"] for t in scope["targets"] if t.get("recheck_only")}
     ledger, orphans = prompt_lists(previous, scope["closed"])
     _log_left_out(orphan_split(orphans)[1], left_out)

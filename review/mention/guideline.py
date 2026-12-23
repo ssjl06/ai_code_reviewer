@@ -58,7 +58,7 @@ def _overflows(repo: str, change: dict, source: str) -> bool:
 def _new_path(ph, n: int, sess: dict, path: str) -> str:
     """One resume without tools for a new topic file in the same directory, else `-N`."""
     alt = resume_ask(sess["r"], sess["chunk"], OVERFLOW_ASK, ph.scfg, ph.paths, ph.env, MENTION,
-                     ph.end())
+                     ph.end(), effort_key="summary_effort")
     cand = ((alt or {}).get("guideline") or {}).get("path")
     if not isinstance(cand, str) or rules.check_path(cand) \
             or os.path.dirname(cand) != os.path.dirname(path):

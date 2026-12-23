@@ -320,6 +320,7 @@ Not yet run (needs the air-gapped runner with LiteLLM/vLLM). Fill in "Result:" f
 | 5 | Fixed prompt tokens | First `◆ LLM in=` value of a run | <= 15k | Shorten the agent prompt | |
 | 6 | `max_model_len` | `curl <vllm>/v1/models` | >= ~128k | Lower `chunk_max_tokens` | |
 | 7 | `--agent` replaces default system prompt | LiteLLM request log | System prompt is the agent prompt only | Switch to `--system-prompt-file` | |
+| 8 | Per-task reasoning effort honored | Run the same small committed fixture twice in DRY_RUN with `--set review_effort=low` and `--set review_effort=high`; compare the requested effort in the runner log and sanitized LiteLLM/backend request parameters | The CLI sends the requested level, the proxy preserves/maps it (e.g. Anthropic `output_config.effort` to OpenAI-compatible `reasoning_effort`), and the deployed model supports it | Check CLI/model capability, proxy mapping/drop_params and vLLM chat template; restrict `effort_supported_levels` to verified concrete levels (DeepSeek V4.1 may reject medium); use `--set effort=default` without task overrides to restore backend defaults | |
 
 Smoke run:
 

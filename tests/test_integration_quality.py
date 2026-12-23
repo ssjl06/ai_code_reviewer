@@ -28,12 +28,12 @@ class QualityIntegrationTest(IntegrationBase):
             files["src/bug.cu"] = BUG
         self.gh.head = self.add_commit(files)
 
-    def _run(self, scenario="quality", mode="enforce"):
+    def _run(self, scenario="quality", mode="enforce", *settings):
         # Tiny threshold only for this small fixture; chunks are separate.
         self.assertEqual(self.run_main(scenario, "--repo", self.R, "--pr", "1",
                                        "--set", "quality_min_changed_lines=1",
                                        "--set", "quality_mode=" + mode,
-                                       "--set", "chunk_max_tokens=90"), 0)
+                                       "--set", "chunk_max_tokens=90", *settings), 0)
         with open(os.path.join(self.tmp, "ai-review", "quality.json"), encoding="utf-8") as f:
             return json.load(f)
 
@@ -66,9 +66,36 @@ class QualityIntegrationTest(IntegrationBase):
         self.assertTrue(any(k == "pr-verify" for k, _ in agents))
         for k, c in agents:
             self.assertNotIn("AI_REVIEW_BOT_PAT", c["env_keys"])
+            self.assertEqual(c["effort"], "high")
             if k == "pr-reviewer":
                 self.assertIn("PR 전체 변경 맥락", c["stdin"])
         self.assertEqual(len({c["config_dir"] for k, c in agents}), len(agents))
+
+    def test_stage_specific_effort_reaches_quality_processes(self):
+        self._prepare(bug=True)
+        self._run("quality", "enforce", "--set", "effort=low",
+                  "--set", "quality_context_effort=xhigh", "--set", "quality_verify_effort=high")
+        expected = {"pr-reviewer": "low", "pr-context": "xhigh", "pr-verify": "high"}
+        seen = set()
+        for c in self.fake_calls():
+            agent = c["argv"][c["argv"].index("--agent") + 1]
+            seen.add(agent)
+            self.assertEqual(c["effort"], expected[agent])
+        self.assertEqual(seen, set(expected))
+
+    def test_effort_policy_matches_dry_run_and_pr(self):
+        self._prepare()
+        settings = ("--set", "review_effort=low", "--set", "quality_context_effort=xhigh")
+        self._run("quality", "enforce", *settings)
+        def levels(calls):
+            return sorted((c["argv"][c["argv"].index("--agent") + 1], c["effort"]) for c in calls)
+        pr = levels(self.fake_calls())
+        count = len(self.fake_calls())
+        self.assertEqual(self.run_main("quality", "--repo", self.R, "--dry-run", "--base", self.BASE,
+                                       "--head", self.gh.head, "--out-dir", os.path.join(self.tmp, "dry"),
+                                       "--set", "quality_min_changed_lines=1", "--set", "quality_mode=enforce",
+                                       "--set", "chunk_max_tokens=90", *settings), 0)
+        self.assertEqual(pr, levels(self.fake_calls()[count:]))
 
     def test_shadow_keeps_original_findings(self):
         self._prepare()

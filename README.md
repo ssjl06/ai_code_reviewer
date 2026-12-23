@@ -219,15 +219,16 @@ Steps for migrating a repository from another review bot or workflow:
 
 ## 6. Configuration
 
-All keys are in `config/defaults.json`. Unknown keys are rejected. Override them in one of two
-ways:
-- with `--set key=<json>` on the CLI;
+All keys are in `config/defaults.json`. Unknown keys are rejected. Override them:
+- with `--config extra.json` (a JSON object merged over the defaults);
+- with `--set key=<json>` on the CLI (takes precedence over the file);
 - with the workflow `env:` values `AI_REVIEW_MODEL`, `MAX_CHUNKS` and `CONCURRENCY` (passed as
   the model and `--set max_chunks=... --set concurrency=...`).
 
 | Key | Default | Meaning |
 |---|---|---|
 | `model` | `deepseek-v4-flash` | model name sent to LiteLLM |
+| `effort` / per-task effort keys | `auto` / `inherit` | reasoning effort of each Claude subprocess; see below |
 | `chunk_max_tokens` | 20000 | chunk size (estimated as characters / 3.5) |
 | `max_chunks` | 40 | ceiling on chunks per run, so a large PR is not cut off; in practice `deadline_s` limits how many run, and chunks past it stay unreviewed for the next run |
 | `recheck_max_chars` | 8000 | characters of recheck context per chunk, on top of its diff: the lines around each open issue shown again on every new head. The first issue of a chunk is always shown, with less context if needed; a later one that does not fit is rechecked on the next run |
@@ -248,6 +249,80 @@ ways:
 | `mention_since` | `""` | mentions older than this (UTC, ISO 8601) are ignored; a non-empty environment variable `AI_REVIEW_MENTION_SINCE` (the workflow passes `MENTION_SINCE` that way) overrides it; a malformed value ends the mention phase with exit 1 |
 | `mention_head_tries` / `mention_head_delay_s` | 10 / 3 | after its own guideline push, the mention phase reads the PR up to this many times, this many seconds apart, until the API shows the pushed head |
 | `exclude_globs` | vendor, third_party, lock files, generated code, `.github/ai-review/**`, `.github/ai-review-rules/**` | never reviewed |
+
+### Reasoning effort by task
+
+The runner selects effort separately for every Claude subprocess and passes the resolved
+level via `CLAUDE_CODE_EFFORT_LEVEL` in its isolated child environment. This works for
+scheduled reviews and DRY_RUN / `review.local` without changing the review scope, tool
+budgets, timeouts, quality-gate criteria or blocking thresholds. No extra LLM call is used
+to classify a task.
+
+| Config key | Default | Behaviour with global `effort=auto` |
+|---|---|---|
+| `effort` | `auto` | Global policy for inherited task settings |
+| `effort_supported_levels` | `["low","high","xhigh","max"]` | Concrete effort levels supported by the configured backend |
+| `review_effort` | `inherit` | Select `low` for small, simple chunks; otherwise `high` |
+| `quality_context_effort` | `inherit` | `high` for the whole-PR context analysis |
+| `quality_verify_effort` | `inherit` | `high` for independent finding verification |
+| `mention_effort` | `inherit` | `low` for simple greetings/acknowledgments; `high` for code questions and commands |
+| `summary_effort` | `inherit` | `low` for Korean translation/reformatting and guideline overflow path selection |
+| `conclusion_effort` | `inherit` | Keep the primary session's effort when finishing analysis without tools |
+| `submit_effort` | `inherit` | `low` when re-submitting the existing answer as StructuredOutput |
+
+The default allowlist includes `low`, `high`, `xhigh` and `max`. Some DeepSeek V4.1
+chat templates reject `medium` with HTTP 400 even if a proxy accepts the enum, so
+the kit rejects it before starting any review or setting a pending status. If a
+different backend is verified to support medium, explicitly configure
+`effort_supported_levels=["low","medium","high","xhigh","max"]`. No model-name
+guessing or silent remapping is performed. The list accepts only distinct concrete
+levels; all explicitly requested levels and all possible selections of active
+`auto` policies must be in it. For example, a high-only backend can use
+`effort_supported_levels=["high"]` and `effort=high` with inherited task settings.
+An empty list is valid with only `default` policies.
+
+`default` omits the kit's effort environment variable, preserving
+the Claude CLI/backend default behaviour. Task keys may use `inherit` (global policy,
+except conclusion which inherits its actual primary session). Use `auto` to select the
+task policy even if the global value is explicitly set. Invalid values fail configuration
+validation. The kit's `auto` is not Claude's own `auto` option.
+
+The review heuristic allows low only for a recognized, single-file source/docs chunk
+with at most 40 added + removed rows, 2,000 estimated diff tokens and four hunks, and no
+recognized risk signals. Multiple files, truncated diffs, previous-issue rechecks, headers,
+CUDA, build/config/shell changes and indicators of MPI/NCCL, memory, concurrency, control
+flow or security risk select high even for a one-line change. This is a conservative
+heuristic, not proof of simplicity: unrecognized semantic risks can still be missed.
+Use a fixed high level for particularly sensitive repositories.
+
+Example extra config (or edit the corresponding keys in the workflow via `--set`):
+
+```json
+{
+  "effort_supported_levels": ["low", "high", "xhigh", "max"],
+  "review_effort": "auto",
+  "quality_context_effort": "high",
+  "quality_verify_effort": "high",
+  "mention_effort": "auto",
+  "summary_effort": "low",
+  "conclusion_effort": "inherit",
+  "submit_effort": "low"
+}
+```
+
+Force high for the review only: `--set review_effort=high`. Force all inherited tasks
+high: `--set effort=high`. Disable this kit's effort override for inherited tasks:
+`--set effort=default` (also reset any explicit task override if needed). Keep the same
+config/overrides in CI and pre-push review. Changing effort affects newly scheduled
+sessions; it does not itself invalidate the server's existing review ledger or force a
+re-review of an unchanged head. Local `--previous-run` already rejects configuration
+changes.
+
+Every session start log includes the **requested** effort (e.g. `[c1] ... effort=high`).
+The kit's tests verify subprocess arguments/environment using fake Claude; whether
+the installed CLI and the internal LiteLLM/vLLM/model honor those levels must be
+checked on the runner (see the runbook). Do not infer effective reasoning effort from
+the log alone.
 
 ### Large-PR precision mode
 

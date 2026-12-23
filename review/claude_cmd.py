@@ -5,6 +5,7 @@ import os
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 from review.config import KIT_DIR
+from review.effort import with_effort
 from review.korean import is_korean, is_korean_mention, merge_korean, merge_korean_mention
 from review.prompt import FALLBACK_PROMPT, KOREAN_PROMPT, MENTION_FALLBACK, MENTION_KOREAN
 from review.validate import extract_mention, extract_output
@@ -30,15 +31,16 @@ class SessionKind(NamedTuple):
     agents_file: str  # file name of the agents mapping
     explore_key: str  # cfg key of the explore budget
     limit_key: str  # cfg key of the session limit
+    effort_key: str  # cfg key of the primary session effort
 
 
 REVIEW = SessionKind(AGENT_NAME, os.path.join(KIT_DIR, "config", "review-schema.json"),
                      extract_output, FALLBACK_PROMPT, KOREAN_PROMPT, "c", True, is_korean,
-                     merge_korean, "chunk", "agents.json", "explore_budget", "chunk_timeout_s")
+                     merge_korean, "chunk", "agents.json", "explore_budget", "chunk_timeout_s", "review_effort")
 MENTION = SessionKind("pr-mention", os.path.join(KIT_DIR, "config", "mention-schema.json"),
                       extract_mention, MENTION_FALLBACK, MENTION_KOREAN, "m", False,
                       is_korean_mention, merge_korean_mention, "mention", "agents-mention.json",
-                      "mention_explore_budget", "mention_session_s")
+                      "mention_explore_budget", "mention_session_s", "mention_effort")
 
 
 def load_agent(md_path: str) -> Dict[str, Dict[str, str]]:
@@ -84,7 +86,8 @@ def build_command(
 
 
 def build_env(
-    cfg: Dict[str, Any], repo_root: str, state_dir: str, config_dir: str, base_env: Dict[str, str]
+    cfg: Dict[str, Any], repo_root: str, state_dir: str, config_dir: str, base_env: Dict[str, str],
+    effort: str = "default",
 ) -> Dict[str, str]:
     """Return the complete child env; nothing outside this allow-list is inherited."""
     url = base_env.get("AI_REVIEW_LLM_BASE_URL")
@@ -117,4 +120,4 @@ def build_env(
         "AI_REVIEW_KIT": KIT_DIR,
     })
     # The API retry-limit env var is unconfirmed: see docs/runbook.md pending check #2.
-    return env
+    return with_effort(env, effort)

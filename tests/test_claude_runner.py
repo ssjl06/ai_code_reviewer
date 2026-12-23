@@ -105,6 +105,39 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(len(self.calls()), 1)
         self.assertTrue(os.path.isdir(os.path.join(self.paths["work"], "chunk-1", "state")))
 
+    def test_effort_concurrent_chunks(self):
+        cfg = dict(self.cfg("blocking"), concurrency=2)
+        small = dict(self.chunk, files=["a.py"],
+                     diff="diff --git a/a.py b/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n")
+        risky = dict(small, index=1, files=["a.cu"])
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            rs = run_all([small, risky], ["small", "risky"], cfg, self.paths, self.env,
+                         time.monotonic() + 120)
+        self.assertTrue(all(r["status"] == "ok" for r in rs))
+        self.assertEqual({c["stdin"]: c["effort"] for c in self.calls()},
+                         {"small": "low", "risky": "high"})
+        self.assertIn("effort=low", log.getvalue())
+        self.assertIn("effort=high", log.getvalue())
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", self.env)
+
+    def test_effort_resume_keeps_primary_unless_overridden(self):
+        for conclusion, expected in (("inherit", "high"), ("low", "low"), ("default", None)):
+            with self.subTest(conclusion=conclusion), quiet():
+                cfg = dict(self.cfg("max_turns"), effort="low", review_effort="high",
+                           conclusion_effort=conclusion)
+                result = run_chunk(self.chunk, "P", 1, cfg, self.paths, self.env)
+                self.assertEqual(result["status"], "ok")
+                self.assertEqual([c["effort"] for c in self.calls()], ["high", expected])
+
+    def test_effort_summary_uses_separate_level(self):
+        with quiet(), mock.patch("review.claude_runner.chunk_limit", return_value=LONG):
+            cfg = dict(self.cfg("english", "korean"), effort="high", summary_effort="low")
+            rs = run_all([self.chunk], ["P"], cfg, self.paths, self.env, time.monotonic() + 120)
+        self.assertEqual(rs[0]["status"], "ok")
+        self.assertEqual([c["effort"] for c in self.calls()], ["high", "low"])
+        self.assertEqual(self.calls()[-1]["stdin"], KOREAN_PROMPT)
+
     def test_max_turns_resumes(self):
         r = self.run_scn("max_turns")
         self.assertEqual(r["status"], "ok")
@@ -185,6 +218,7 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(r["output"]["findings"][0]["title"], "범위를 벗어난 읽기")
                 self.assertEqual([c["stdin"] for c in self.calls()[1:]],
                                  [FALLBACK_PROMPT, KOREAN_PROMPT])
+                self.assertEqual([c["effort"] for c in self.calls()], ["high", "high", "low"])
 
     def test_budget_stop_fallback_fails(self):
         r = self.run_scn("budget_stop", "broken", timeout_s=LONG)
@@ -319,6 +353,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(r["error"], "no structured output → no structured output")
         self.assertEqual([c["stdin"] for c in self.calls()],
                          ["PROMPT", FALLBACK_PROMPT, SUBMIT_PROMPT])  # asked once more, not twice
+        self.assertEqual([c["effort"] for c in self.calls()], ["high", "high", "low"])
 
     def test_prose_resume_is_asked_once_more_for_the_tool_call(self):
         r = self.run_scn("broken", "prose_then_submit")
