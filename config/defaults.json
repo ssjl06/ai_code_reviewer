@@ -2,6 +2,7 @@
   "model": "deepseek-v4-flash",
   "claude_bin": "claude",
   "effort": "auto",
+  "effort_supported_levels": ["low", "high", "xhigh", "max"],
   "review_effort": "inherit",
   "quality_context_effort": "inherit",
   "quality_verify_effort": "inherit",

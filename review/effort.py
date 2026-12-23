@@ -7,9 +7,20 @@ import re
 from review.diff_split import DOC_EXT, MARKER, SRC_EXT, priority, split_hunks
 
 ENV_KEY = "CLAUDE_CODE_EFFORT_LEVEL"
-LEVELS = ("low", "medium", "high", "xhigh", "max", "auto", "default")
+CONCRETE_LEVELS = ("low", "medium", "high", "xhigh", "max")
+LEVELS = CONCRETE_LEVELS + ("auto", "default")
 TASK_KEYS = ("review_effort", "quality_context_effort", "quality_verify_effort",
              "mention_effort", "summary_effort", "conclusion_effort", "submit_effort")
+# All levels an automatic task may select, including both sides of conditional routing.
+# A conclusion with auto/inherit reuses the already validated primary session.
+_AUTO_LEVELS = {
+    "review_effort": ("low", "high"),
+    "mention_effort": ("low", "high"),
+    "quality_context_effort": ("high",),
+    "quality_verify_effort": ("high",),
+    "summary_effort": ("low",),
+    "submit_effort": ("low",),
+}
 # Low is reserved for small, single-file changes without recognizable risk signals.
 LOW_MAX_CHANGED_LINES = 40
 LOW_MAX_TOKENS = 2000
@@ -42,13 +53,42 @@ _ACK = re.compile(r"(?:hi|hello|thanks|thank you|thank you very much|"
                   re.I)
 
 
+def _configured_effort(cfg: dict, task: str) -> str:
+    setting = cfg.get(task, "inherit")
+    if setting == "inherit" and task != "conclusion_effort":
+        return cfg.get("effort", "auto")
+    return setting
+
+
 def validate_effort(cfg: dict) -> None:
-    """Reject typos before starting a session (or publishing a pending status)."""
+    """Reject unsupported settings before starting a session or publishing pending."""
+    supported = cfg["effort_supported_levels"]
+    if (not isinstance(supported, list)
+            or any(level not in CONCRETE_LEVELS for level in supported)
+            or len(set(supported)) != len(supported)):
+        raise ValueError("effort_supported_levels must be a list of distinct values from "
+                         + ", ".join(CONCRETE_LEVELS))
+
     if cfg["effort"] not in LEVELS:
         raise ValueError("effort must be " + ", ".join(LEVELS))
     for key in TASK_KEYS:
         if cfg[key] not in LEVELS + ("inherit",):
             raise ValueError("%s must be %s or inherit" % (key, ", ".join(LEVELS)))
+
+    def require(key: str, level: str) -> None:
+        if level not in supported:
+            raise ValueError("%s requires unsupported effort %r; effort_supported_levels=%s"
+                             % (key, level, supported))
+
+    if cfg["effort"] in CONCRETE_LEVELS:
+        require("effort=" + cfg["effort"], cfg["effort"])
+    for key in TASK_KEYS:
+        setting = _configured_effort(cfg, key)
+        if setting in CONCRETE_LEVELS:
+            require(key + "=" + setting, setting)
+        elif setting == "auto":
+            for level in _AUTO_LEVELS.get(key, ()):
+                require(key + "=auto", level)
 
 
 def _review_effort(chunk: dict) -> str:
@@ -95,11 +135,9 @@ def select_effort(cfg: dict, task: str, chunk: dict, parent: str = "high") -> st
     An inherited conclusion keeps its original session's level, not the global default.
     Other inherited tasks use the global effort, which defaults to per-task auto.
     """
-    setting = cfg.get(task, "inherit")
-    if setting == "inherit":
-        if task == "conclusion_effort":
-            return parent
-        setting = cfg.get("effort", "auto")
+    setting = _configured_effort(cfg, task)
+    if setting == "inherit":  # conclusion inherits its actual primary session
+        return parent
     if setting != "auto":
         return setting
     if task == "review_effort":

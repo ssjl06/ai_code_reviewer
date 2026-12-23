@@ -74,8 +74,8 @@ class QualityIntegrationTest(IntegrationBase):
     def test_stage_specific_effort_reaches_quality_processes(self):
         self._prepare(bug=True)
         self._run("quality", "enforce", "--set", "effort=low",
-                  "--set", "quality_context_effort=medium", "--set", "quality_verify_effort=high")
-        expected = {"pr-reviewer": "low", "pr-context": "medium", "pr-verify": "high"}
+                  "--set", "quality_context_effort=xhigh", "--set", "quality_verify_effort=high")
+        expected = {"pr-reviewer": "low", "pr-context": "xhigh", "pr-verify": "high"}
         seen = set()
         for c in self.fake_calls():
             agent = c["argv"][c["argv"].index("--agent") + 1]
@@ -85,7 +85,7 @@ class QualityIntegrationTest(IntegrationBase):
 
     def test_effort_policy_matches_dry_run_and_pr(self):
         self._prepare()
-        settings = ("--set", "review_effort=low", "--set", "quality_context_effort=medium")
+        settings = ("--set", "review_effort=low", "--set", "quality_context_effort=xhigh")
         self._run("quality", "enforce", *settings)
         def levels(calls):
             return sorted((c["argv"][c["argv"].index("--agent") + 1], c["effort"]) for c in calls)

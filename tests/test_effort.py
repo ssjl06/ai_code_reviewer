@@ -2,7 +2,7 @@
 import unittest
 
 from review.config import load_config
-from review.effort import (ENV_KEY, LEVELS, TASK_KEYS, select_effort, simple_mention,
+from review.effort import (CONCRETE_LEVELS, ENV_KEY, LEVELS, TASK_KEYS, select_effort, simple_mention,
                            with_effort)
 
 CFG = load_config()
@@ -56,7 +56,8 @@ class EffortTest(unittest.TestCase):
 
     def test_explicit_stage_overrides_global_effort(self):
         cfg = load_config(overrides={"effort": "low", "review_effort": "high",
-                                     "quality_verify_effort": "medium", "summary_effort": "default"})
+                                     "quality_verify_effort": "medium", "summary_effort": "default",
+                                     "effort_supported_levels": list(CONCRETE_LEVELS)})
         self.assertEqual(select_effort(cfg, "review_effort", chunk()), "high")
         self.assertEqual(select_effort(cfg, "quality_context_effort", {}), "low")
         self.assertEqual(select_effort(cfg, "quality_verify_effort", {}), "medium")
@@ -85,9 +86,45 @@ class EffortTest(unittest.TestCase):
                 with self.subTest(key=key, invalid=invalid), self.assertRaisesRegex(ValueError, key):
                     load_config(overrides={key: invalid})
             for level in LEVELS:
-                self.assertEqual(load_config(overrides={key: level})[key], level)
+                self.assertEqual(load_config(overrides={key: level,
+                                                       "effort_supported_levels": list(CONCRETE_LEVELS)})[key],
+                                 level)
         with self.assertRaises(ValueError):
             load_config(overrides={"effort": "inherit"})
+
+    def test_medium_rejected_by_default_in_every_scope(self):
+        self.assertEqual(CFG["effort_supported_levels"], ["low", "high", "xhigh", "max"])
+        for key in ("effort",) + TASK_KEYS:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key + "=medium"):
+                load_config(overrides={key: "medium"})
+
+    def test_medium_opt_in_for_a_backend_that_supports_it(self):
+        cfg = load_config(overrides={"effort_supported_levels": list(CONCRETE_LEVELS),
+                                     "effort": "medium"})
+        self.assertEqual(select_effort(cfg, "review_effort", chunk()), "medium")
+        self.assertEqual(select_effort(cfg, "quality_verify_effort", {}), "medium")
+        self.assertEqual(select_effort(cfg, "conclusion_effort", {}, parent="medium"), "medium")
+
+    def test_supported_levels_list_validation(self):
+        for invalid in ("low,high", None, 3, ["low", "low"], ["low", "auto"],
+                        ["default"], ["inherit"], ["banana"], [1], [[]], [{}]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "effort_supported_levels"):
+                load_config(overrides={"effort_supported_levels": invalid})
+
+    def test_auto_requires_every_possible_level_before_review(self):
+        for only in (["low"], ["high"], []):
+            with self.subTest(only=only), self.assertRaisesRegex(ValueError, "review_effort=auto"):
+                load_config(overrides={"effort_supported_levels": only})
+        # A backend may support only one concrete level if no active policy can request another.
+        cfg = load_config(overrides={"effort_supported_levels": ["high"], "effort": "high"})
+        self.assertEqual(select_effort(cfg, "review_effort", chunk()), "high")
+        with self.assertRaisesRegex(ValueError, "summary_effort=auto"):
+            load_config(overrides={"effort_supported_levels": ["high"], "effort": "high",
+                                   "summary_effort": "auto"})
+        # No concrete level is needed for a backend using only its own defaults.
+        cfg = load_config(overrides={"effort_supported_levels": [], "effort": "default"})
+        self.assertEqual(select_effort(cfg, "review_effort", chunk()), "default")
+        self.assertEqual(select_effort(cfg, "conclusion_effort", {}, parent="default"), "default")
 
     def test_env_is_session_local_and_default_omits_effort(self):
         base = {ENV_KEY: "high", "keep": "1"}

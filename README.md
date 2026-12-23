@@ -261,6 +261,7 @@ to classify a task.
 | Config key | Default | Behaviour with global `effort=auto` |
 |---|---|---|
 | `effort` | `auto` | Global policy for inherited task settings |
+| `effort_supported_levels` | `["low","high","xhigh","max"]` | Concrete effort levels supported by the configured backend |
 | `review_effort` | `inherit` | Select `low` for small, simple chunks; otherwise `high` |
 | `quality_context_effort` | `inherit` | `high` for the whole-PR context analysis |
 | `quality_verify_effort` | `inherit` | `high` for independent finding verification |
@@ -269,8 +270,18 @@ to classify a task.
 | `conclusion_effort` | `inherit` | Keep the primary session's effort when finishing analysis without tools |
 | `submit_effort` | `inherit` | `low` when re-submitting the existing answer as StructuredOutput |
 
-Explicit `low`, `medium`, `high`, `xhigh`, and `max` values are passed as requested
-(model support varies). `default` omits the kit's effort environment variable, preserving
+The default allowlist includes `low`, `high`, `xhigh` and `max`. Some DeepSeek V4.1
+chat templates reject `medium` with HTTP 400 even if a proxy accepts the enum, so
+the kit rejects it before starting any review or setting a pending status. If a
+different backend is verified to support medium, explicitly configure
+`effort_supported_levels=["low","medium","high","xhigh","max"]`. No model-name
+guessing or silent remapping is performed. The list accepts only distinct concrete
+levels; all explicitly requested levels and all possible selections of active
+`auto` policies must be in it. For example, a high-only backend can use
+`effort_supported_levels=["high"]` and `effort=high` with inherited task settings.
+An empty list is valid with only `default` policies.
+
+`default` omits the kit's effort environment variable, preserving
 the Claude CLI/backend default behaviour. Task keys may use `inherit` (global policy,
 except conclusion which inherits its actual primary session). Use `auto` to select the
 task policy even if the global value is explicitly set. Invalid values fail configuration
@@ -288,6 +299,7 @@ Example extra config (or edit the corresponding keys in the workflow via `--set`
 
 ```json
 {
+  "effort_supported_levels": ["low", "high", "xhigh", "max"],
   "review_effort": "auto",
   "quality_context_effort": "high",
   "quality_verify_effort": "high",

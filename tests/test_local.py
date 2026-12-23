@@ -73,6 +73,18 @@ class LocalTest(InstallBase):
         calls = [json.loads(line) for line in Path(self.calls).read_text().splitlines()]
         self.assertEqual([c["effort"] for c in calls], ["low"])
 
+    def test_unsupported_effort_rejected_locally_before_model_call(self):
+        p = self.run_local("silent", "--set", "review_effort=medium", code=2)
+        self.assertIn("review_effort=medium requires unsupported effort", p.stderr)
+        self.assertIsNone(self.result)
+        self.assertFalse(os.path.exists(self.calls))
+
+    def test_backend_can_explicitly_enable_medium(self):
+        self.run_local("silent", "--set", "review_effort=medium",
+                       "--set", 'effort_supported_levels=["low","medium","high","xhigh","max"]')
+        calls = [json.loads(line) for line in Path(self.calls).read_text().splitlines()]
+        self.assertEqual([c["effort"] for c in calls], ["medium"])
+
     def test_blocker_and_incremental_ledger(self):
         self.run_local("blocking", code=3)
         self.assertEqual(self.result["event"], "REQUEST_CHANGES")
