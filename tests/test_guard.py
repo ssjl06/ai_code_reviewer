@@ -27,6 +27,9 @@ class TmpCase(unittest.TestCase):
         self.root = os.path.realpath(os.path.join(self.tmp, "repo"))
         self.state = os.path.join(self.tmp, "state")
         os.makedirs(os.path.join(self.root, "src"))
+        for path in ("a.c", "a.cu"):
+            with open(os.path.join(self.root, "src", path), "w") as f:
+                f.write("int a;\n")
         os.makedirs(self.state)
         os.symlink("/etc/hosts", os.path.join(self.root, "link"))
 
@@ -102,6 +105,47 @@ class BudgetTest(TmpCase):
 
 
 class DecideTest(TmpCase):
+    def test_missing_path_suggests_real_file_before_budget(self):
+        with open(os.path.join(self.root, "src", "ledger.py"), "w") as f:
+            f.write("pass\n")
+        env = self.env(budget=1)
+        call = {"session_id": "s", "tool_name": "Read",
+                "tool_input": {"file_path": "src/ledge.py"}}
+        reason = decide(call, env)
+        self.assertIn("존재하지 않는 경로", reason)
+        self.assertIn("src/ledger.py", reason)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "budget-s.json")))
+        call["tool_input"]["file_path"] = "src/ledger.py"
+        self.assertIsNone(decide(call, env))
+        self.assertEqual(decide(call, env), BUDGET_REASON)
+
+    def test_missing_search_scope_before_budget(self):
+        for tool in ("Grep", "Glob"):
+            call = {"session_id": tool, "tool_name": tool,
+                    "tool_input": {"path": "src/absent", "pattern": "x"}}
+            self.assertIn("존재하지 않는 경로", decide(call, self.env()))
+            self.assertFalse(os.path.exists(os.path.join(self.state, "budget-%s.json" % tool)))
+
+    def test_post_tool_feedback_tracks_only_failed_session(self):
+        base = {"session_id": "s", "tool_name": "Read", "tool_use_id": "failed",
+                "tool_input": {"file_path": "src/a.c"}, "error": "permission denied"}
+
+        def hook(kind, **kw):
+            p = subprocess.run([sys.executable, "-I", GUARD],
+                               input=json.dumps(dict(base, hook_event_name=kind, **kw)),
+                               capture_output=True, text=True, env=self.env())
+            self.assertEqual(p.returncode, 0)
+            return json.loads(p.stdout)["hookSpecificOutput"] if p.stdout else None
+
+        self.assertIsNone(hook("PostToolUse"))
+        failure = hook("PostToolUseFailure")
+        self.assertEqual(failure["hookEventName"], "PostToolUseFailure")
+        self.assertIn("failed", failure["additionalContext"])
+        self.assertIn("evidence_recoveries", failure["additionalContext"])
+        self.assertIsNone(hook("PostToolUse", session_id="other"))
+        self.assertIn("success", hook("PostToolUse", tool_use_id="success")["additionalContext"])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "budget-s.json")))
+
     def test_structured_output_not_counted(self):
         self.assertIsNone(decide({"session_id": "s", "tool_name": "StructuredOutput",
                                   "tool_input": {}}, self.env(budget=0)))

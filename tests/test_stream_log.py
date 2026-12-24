@@ -1,8 +1,10 @@
 import io
+import json
 import os
+import tempfile
 import unittest
 
-from review.stream_log import StreamLogger
+from review.stream_log import StreamLogger, tool_health
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures")
 OK = os.path.join(FIX, "stream_ok.jsonl")
@@ -36,6 +38,73 @@ def logger(ticks):
 
 
 class StreamLogTest(unittest.TestCase):
+    def test_missing_typo_and_corrected_read_do_not_block(self):
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "ledger.py"), "w") as f:
+                f.write("pass\n")
+            lg = StreamLogger("c1", out=io.StringIO(), repo_root=root)
+            self.call(lg, "bad", "Read", {"file_path": "ledge.py"},
+                      "<tool_use_error>File does not exist.</tool_use_error>")
+            self.call(lg, "good", "Read", {"file_path": "ledger.py"})
+            h = lg.stats()["tool_health"]
+            self.assertEqual((h["errors"], h["missing_path"], h["invalid"], h["unconfirmed"]),
+                             (1, 1, 1, 0))
+
+    def test_existing_path_error_not_classified_as_missing(self):
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "ledger.py"), "w") as f:
+                f.write("pass\n")
+            lg = StreamLogger("c1", out=io.StringIO(), repo_root=root)
+            self.call(lg, "bad", "Read", {"file_path": "ledger.py"}, "File not found")
+            self.assertEqual(lg.stats()["tool_health"]["unconfirmed"], 1)
+            self.call(lg, "good", "Read", {"file_path": "other.py"})
+            self.assertEqual(lg.stats()["tool_health"]["unconfirmed"], 1)
+
+    def test_equivalent_read_and_narrower_read(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "ledger.py")
+            with open(path, "w") as f:
+                f.write("pass\n" * 30)
+            lg = StreamLogger("c1", out=io.StringIO(), repo_root=root)
+            self.call(lg, "bad", "Read", {"file_path": "ledger.py", "offset": 5, "limit": 10}, "I/O error")
+            self.call(lg, "small", "Read", {"file_path": path, "offset": 7, "limit": 3})
+            self.assertEqual(lg.stats()["tool_health"]["unconfirmed"], 1)
+            self.call(lg, "wide", "Read", {"file_path": path, "offset": 3, "limit": 15})
+            h = lg.stats()["tool_health"]
+            self.assertEqual((h["recovered"], h["equivalent_recovered"], h["unconfirmed"]), (1, 1, 0))
+
+    def test_reported_recovery_requires_actual_later_success(self):
+        lg = StreamLogger("c1", out=io.StringIO())
+        self.call(lg, "old", "Grep", {"pattern": "foo"})
+        self.call(lg, "bad", "Read", {"file_path": "ledger.py"}, "I/O error")
+        self.call(lg, "later_error", "Read", {"file_path": "x"}, "I/O error")
+        self.call(lg, "good", "Grep", {"pattern": "foo", "path": "ledger.py"})
+        events = lg.stats()["tool_events"]
+        def check(evidence, reason="Grep returned the definition needed to check the contract"):
+            return tool_health(events, [{"failed_id": "bad", "evidence_id": evidence, "reason": reason}])
+        for evidence in ("old", "later_error", "invented"):
+            self.assertEqual(check(evidence)["reported_recovered"], 0)
+        self.assertEqual(check("good", " ")["reported_recovered"], 0)
+        self.assertEqual((check("good")["reported_recovered"], check("good")["unconfirmed"]), (1, 1))
+        # Replayed/ambiguous IDs are not trusted as recovery references.
+        self.assertEqual(tool_health(events + [events[-1]], [{"failed_id": "bad",
+                         "evidence_id": "good", "reason": "fact"}])["reported_recovered"], 0)
+
+    def test_valid_primary_arg_with_schema_error_is_invalid(self):
+        lg = StreamLogger("c1", out=io.StringIO())
+        self.call(lg, "bad", "Read", {"file_path": "ledger.py", "offset": "bad"},
+                  "<tool_use_error>InputValidationError: expected integer</tool_use_error>")
+        self.assertEqual(lg.stats()["tool_health"]["invalid"], 1)
+        self.assertEqual(lg.stats()["tool_health"]["unconfirmed"], 0)
+
+    @staticmethod
+    def call(lg, tid, tool, inp, error=None):
+        lg.feed(json.dumps({"type": "assistant", "message": {"id": tid, "content": [
+            {"type": "tool_use", "id": tid, "name": tool, "input": inp}]}}))
+        lg.feed(json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": tid, "is_error": error is not None,
+             "content": error or "ok"}]}}))
+
     def test_ok_stream_lines_and_stats(self):
         lg, lines = feed_all(OK, TICKS_OK)
         text = "\n".join(lines)

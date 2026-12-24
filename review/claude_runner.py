@@ -99,6 +99,8 @@ def _finish(idx, out, stats, sid, error):
     """Only an explicit boolean `diff_reviewed: true` makes a chunk ok; false, or a missing or
     non-boolean value (logged separately), makes it partial: its findings are used but its lines
     stay unreviewed. `incomplete_reason` is only a note for the PR body."""
+    if "tool_events" in stats:
+        stats["tool_health"] = tool_health(stats["tool_events"], out.get("evidence_recoveries"))
     if out.get("diff_reviewed_invalid"):
         return _result(idx, "partial", out, stats, sid, "diff_reviewed missing")
     if out.get("diff_reviewed") is not True:
@@ -212,7 +214,8 @@ def _chunk_env(chunk, cfg, paths, base_env, kind: SessionKind = REVIEW, effort_k
 def _attempt(chunk, total, paths, cmd, text, limit, env, kind: SessionKind = REVIEW):
     """One claude call; returns (status, output, session id, stats, process info)."""
     idx = chunk["index"]
-    log, info = StreamLogger("%s%d" % (kind.label, idx + 1), out=sys.stdout), {}
+    log, info = StreamLogger("%s%d" % (kind.label, idx + 1), out=sys.stdout,
+                             repo_root=paths["repo"]), {}
     of = "%d/%d" % (idx + 1, total) if total else "%d" % (idx + 1)  # no ratio when unknown
     log.start("chunk %s  files=%d  diff=%.1fk tok  effort=%s"
               % (of, len(chunk["files"]), chunk["est_tokens"] / 1000.0,

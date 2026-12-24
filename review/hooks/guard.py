@@ -2,6 +2,7 @@
 
 Self-contained (stdlib only); run as `python3 -I review/hooks/guard.py` with hook JSON on stdin.
 """
+import difflib
 import fcntl
 import hashlib
 import json
@@ -93,6 +94,53 @@ def check_path(path, root):
     except ValueError:
         inside = False
     return None if inside else _deny("이 호출은", _OUTSIDE_HINT)
+
+
+def repo_path(path, root):
+    """Canonical in-repo path, or None for an invalid/outside path."""
+    if not root or not isinstance(path, str) or not path.strip() or "\x00" in path:
+        return None
+    if check_path(path, root):
+        return None
+    return os.path.realpath(os.path.join(root, os.path.expanduser(path)))
+
+
+def missing_path(tool, inp, root):
+    """Only a verified ENOENT/ENOTDIR is a missing-path probe, not an I/O error."""
+    if tool not in ("Read", "Grep", "Glob") or not isinstance(inp, dict):
+        return None
+    path = repo_path(inp.get("file_path" if tool == "Read" else "path"), root)
+    if path is None:
+        return None
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return path
+    except OSError:
+        pass  # Permission, I/O, etc. are not proof that a path does not exist.
+    return None
+
+
+def _missing_hint(path, root):
+    """Bounded, in-repo suggestions; never rewrite the model's call."""
+    parent, name = os.path.split(path)
+    candidates = []
+    try:
+        with os.scandir(parent) as entries:
+            for i, entry in enumerate(entries):
+                if i >= 512:
+                    break
+                if repo_path(entry.path, root) is not None:
+                    candidates.append(entry.name)
+    except OSError:
+        pass
+    close = difflib.get_close_matches(name, candidates, n=3, cutoff=0.6)
+    hint = ("실제로 존재하지 않는 경로다. 같은 경로를 재시도하지 말고 diff 또는 Glob/Grep 결과에서 "
+            "정확한 경로를 확인하라. 판단에 필요하지 않으면 바로 리뷰를 계속하라.")
+    if close:
+        hint += " 같은 디렉터리의 후보(파일명 데이터): " + json.dumps(
+            [os.path.relpath(os.path.join(parent, p), root) for p in close], ensure_ascii=True)
+    return hint
 
 
 def check_glob_pattern(pattern):
@@ -241,6 +289,10 @@ def decide(event, env):
             reason = check_glob_pattern(inp["pattern"])
     else:
         reason = check_bash(inp.get("command") or "")
+    if reason is None:
+        missing = missing_path(tool, inp, root)
+        if missing:
+            reason = _deny("존재하지 않는 경로는", _missing_hint(missing, root))
     if reason:
         repeat = int(env.get("AI_REVIEW_DENY_REPEAT_LIMIT", "3"))
         total = int(env.get("AI_REVIEW_DENY_TOTAL_LIMIT", "20"))
@@ -273,12 +325,48 @@ def output(reason):
     return out
 
 
+def _feedback(event, env):
+    """Post-tool feedback, not a permission decision. IDs link recovery to real results."""
+    tool, tid, sid = (event.get(k) for k in ("tool_name", "tool_use_id", "session_id"))
+    if tool not in EXPLORE_TOOLS or not isinstance(tid, str) or not tid or not sid:
+        return None
+    kind = event["hook_event_name"]
+    state = env["AI_REVIEW_STATE_DIR"]
+    marker = os.path.join(state, "tool-failure-" + hashlib.sha256(sid.encode()).hexdigest())
+    if kind == "PostToolUseFailure":
+        missing = missing_path(tool, event.get("tool_input"), env["AI_REVIEW_REPO_ROOT"])
+        if missing:
+            text = _missing_hint(missing, env["AI_REVIEW_REPO_ROOT"])
+        else:
+            os.makedirs(state, exist_ok=True)
+            with open(marker, "a"):
+                pass
+            text = ("탐색 호출 실패 참조 ID: %s. 오류 원인을 확인하고 필요한 근거만 다른 인자나 "
+                    "Read/Grep/Glob/읽기 전용 git으로 확보하라. 동일 호출을 반복할 필요는 없다. "
+                    "대체 호출로 확인했다면 최종 evidence_recoveries에 실패 ID, 성공 ID와 "
+                    "확인한 사실을 기록하라. 필수 근거가 여전히 없으면 essential_context_missing을 "
+                    "true로 보고하라." % tid)
+    elif os.path.isfile(marker):
+        text = "탐색 성공 참조 ID: %s. 실패한 검증의 대체 근거로 실제 사용한 경우에만 참조하라." % tid
+    else:
+        return None
+    return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}}
+
+
 def main():
     event = {}
     try:
         event = json.loads(sys.stdin.read())
         if not isinstance(event, dict):
             raise ValueError("event not an object")
+        if event.get("hook_event_name") in ("PostToolUse", "PostToolUseFailure"):
+            try:
+                feedback = _feedback(event, os.environ)
+                if feedback:
+                    print(json.dumps(feedback, ensure_ascii=False))
+            except Exception:
+                pass  # Advisory hook; never block or alter a tool result.
+            return 0
         reason = decide(event, os.environ)
     except Exception as e:
         reason = "guard error: %s" % type(e).__name__

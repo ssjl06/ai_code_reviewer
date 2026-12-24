@@ -195,20 +195,35 @@ def main():
         time.sleep(60)
     elif scn == "ok":
         result(sid, structured_output=OUT)
-    elif scn in ("tool_unconfirmed", "tool_recovered", "tool_invalid", "tool_error_resume"):
-        def tool(tid, inp, error):
+    elif scn in ("tool_unconfirmed", "tool_recovered", "tool_invalid", "tool_error_resume",
+                "tool_typo", "tool_alternative", "tool_unrelated", "tool_forged_recovery",
+                "tool_alternative_resume"):
+        def tool(tid, inp, error, name="Read"):
             emit({"type": "assistant", "session_id": sid, "message": {"id": tid, "content": [
-                {"type": "tool_use", "id": tid, "name": "Read", "input": inp}]}})
+                {"type": "tool_use", "id": tid, "name": name, "input": inp}]}})
             emit({"type": "user", "session_id": sid, "message": {"content": [
-                {"type": "tool_result", "tool_use_id": tid, "is_error": error, "content": "File not found" if error else "ok"}]}})
-        inp = {"file_path": "" if scn == "tool_invalid" else "src/k.cu"}
-        tool("t1", inp, True)
+                {"type": "tool_result", "tool_use_id": tid, "is_error": bool(error),
+                 "content": error or "ok"}]}})
+        inp = {"file_path": "" if scn == "tool_invalid" else "src/kk.cu" if scn == "tool_typo" else "src/k.cu"}
+        tool("t1", inp, "File does not exist" if scn == "tool_typo" else "I/O error")
+        output = dict(_silent(), summary="커널 호출 관계와 배열 접근을 확인했다.")
         if scn == "tool_recovered":
-            tool("t2", inp, False)
-        if scn == "tool_error_resume":
+            tool("t2", inp, None)
+        if scn == "tool_typo":
+            tool("t2", {"file_path": "src/k.cu", "limit": 5}, None)
+        if scn in ("tool_alternative", "tool_unrelated", "tool_forged_recovery", "tool_alternative_resume"):
+            tool("t2", {"pattern": "kernel", "path": "src"}, None, "Grep")
+            if scn != "tool_unrelated":
+                output["evidence_recoveries"] = [{"failed_id": "t1",
+                    "evidence_id": "t2" if scn == "tool_alternative" else "invented",
+                    "reason": "커널 호출 관계를 검색 결과에서 확인했다."}]
+        if scn in ("tool_error_resume", "tool_alternative_resume"):
             result(sid, "error_max_turns")
         else:
-            result(sid, structured_output=dict(_silent(), summary="커널 호출 관계와 배열 접근을 확인했다."))
+            result(sid, structured_output=output)
+    elif scn == "tool_recovery_answer":
+        result(sid, structured_output=dict(_silent(), evidence_recoveries=[
+            {"failed_id": "t1", "evidence_id": "t2", "reason": "검색 결과에서 호출 관계를 확인했다."}]))
     elif scn == "essential_missing":
         result(sid, structured_output=dict(_silent(), essential_context_missing=True,
                                            incomplete_reason="호출부의 실제 수명 계약을 확인하지 못함"))

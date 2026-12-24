@@ -50,7 +50,9 @@ def summarize(scope, chunks, results, review):
     return {"status": status, "target_files": len(expected),
             "complete_files": complete_files, "incomplete_files": sorted(expected - set(complete_files)),
             "chunks": len(chunks), "complete_chunks": statuses["ok"],
-            "tool_health": {k: tools[k] for k in ("errors", "recovered", "denied", "invalid", "unconfirmed", "pending")},
+            "tool_health": {k: tools[k] for k in ("errors", "recovered", "denied", "invalid", "unconfirmed",
+                                                  "pending", "missing_path", "equivalent_recovered",
+                                                  "reported_recovered")},
             "file_errors": {p: sorted(v) for p, v in sorted(file_errors.items())},
             "notes": notes}
 

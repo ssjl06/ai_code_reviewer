@@ -86,6 +86,13 @@ def normalize_output(obj: Any) -> Optional[dict]:
             "diff_reviewed": reviewed is True}  # only an explicit boolean true counts
     if obj.get("essential_context_missing") is True:
         out["essential_context_missing"] = True
+    claims = obj.get("evidence_recoveries")
+    if isinstance(claims, list):
+        keys = ("failed_id", "evidence_id", "reason")
+        out["evidence_recoveries"] = [
+            {k: c[k] for k in keys} for c in claims[:64] if isinstance(c, dict)
+            and all(isinstance(c.get(k), str) and c[k].strip() for k in keys)
+            and len(c["reason"]) <= 300]
     if not isinstance(reviewed, bool):
         out["diff_reviewed_invalid"] = True  # missing / null / not a boolean, not the model's false
     return out

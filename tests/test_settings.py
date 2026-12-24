@@ -24,6 +24,10 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(hook["hooks"][0]["type"], "command")
         self.assertEqual(hook["hooks"][0]["timeout"], 10)
         self.assertIn("review/hooks/guard.py", hook["hooks"][0]["command"])
+        for kind in ("PostToolUse", "PostToolUseFailure"):
+            h = s["hooks"][kind][0]
+            self.assertEqual(h["matcher"], "Read|Grep|Glob|Bash")
+            self.assertEqual(h["hooks"][0]["command"], hook["hooks"][0]["command"])
 
 
 if __name__ == "__main__":
