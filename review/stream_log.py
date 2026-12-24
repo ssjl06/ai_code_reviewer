@@ -6,6 +6,9 @@ import json
 import sys
 import threading
 import time
+from collections import Counter
+
+from review.hooks.guard import missing_path, repo_path
 
 _LOCK = threading.Lock()
 _MAX = 120
@@ -61,35 +64,97 @@ def _tool_key(name, inp):
     return key, valid
 
 
-def tool_health(events):
-    """Only an identical successful call proves a retry in this telemetry.
-    Other tool successes are useful exploration, not proof of recovery."""
+def _read_scope(name, inp, root):
+    """Opaque canonical Read scope plus requested line range (no source content)."""
+    if name != "Read" or not isinstance(inp, dict):
+        return None
+    path = repo_path(inp.get("file_path"), root)
+    if path is None:
+        return None
+    offset, limit = inp.get("offset", 1), inp.get("limit")
+    if type(offset) is not int or offset < 1 or (limit is not None and
+                                                (type(limit) is not int or limit < 1)):
+        return None
+    other = {k: v for k, v in inp.items() if k not in ("file_path", "offset", "limit")}
+    key = _tool_key(name, dict(other, file_path=path))[0]
+    return key, offset, limit
+
+
+def _covers(success, failed):
+    if success["key"] == failed["key"]:
+        return True
+    a, b = success.get("read_scope"), failed.get("read_scope")
+    if not a or not b or a[0] != b[0]:
+        return False
+    # Do not assume an unspecified/default limit covers a larger explicit range.
+    return a[1:] == b[1:] or (a[2] is not None and b[2] is not None
+                             and a[1] <= b[1] and a[1] + a[2] >= b[1] + b[2])
+
+
+def tool_health(events, recoveries=()):
+    """Count exact/equivalent retries and model-reported alternative evidence separately.
+
+    A reported recovery needs unique IDs from this session's real stream, a later
+    successful exploration result, and a nonempty explanation of the recovered fact.
+    The relationship between the evidence and the conclusion remains model-reported.
+    """
     errors, recovered, invalid, denied = 0, 0, 0, 0
-    unresolved = {}
+    missing = reported = equivalent = 0
+    unresolved = []
     pending = 0
-    for e in events:
+    ids = Counter(e.get("id") for e in events if e.get("id"))
+    positions = {e["id"]: i for i, e in enumerate(events) if e.get("id") and ids[e["id"]] == 1}
+    claims = {}
+    for claim in recoveries or ():
+        if not isinstance(claim, dict):
+            continue
+        failed, evidence, reason = (claim.get(k) for k in ("failed_id", "evidence_id", "reason"))
+        if not all(isinstance(v, str) and v.strip() for v in (failed, evidence, reason)):
+            continue
+        i, j = positions.get(failed), positions.get(evidence)
+        if (i is not None and j is not None and i < j and events[j]["valid"]
+                and events[j]["outcome"] == "success"
+                and events[i].get("session") == events[j].get("session")):
+            claims.setdefault(i, j)
+    for i, e in enumerate(events):
         outcome = e["outcome"]
         if outcome == "pending":
             pending += int(e["valid"])
+        elif outcome == "success" and e["valid"]:
+            remaining = []
+            for k, failed in unresolved:
+                if _covers(e, failed):
+                    recovered += 1
+                    equivalent += int(e["key"] != failed["key"])
+                elif claims.get(k) == i:
+                    recovered += 1
+                    reported += 1
+                else:
+                    remaining.append((k, failed))
+            unresolved = remaining
         elif outcome == "success":
-            recovered += unresolved.pop(e["key"], 0)
+            continue
         else:
             errors += 1
             if outcome == "denied":
                 denied += 1
-            elif not e["valid"]:
+            elif outcome in ("invalid", "missing_path") or not e["valid"]:
                 invalid += 1
+                missing += int(outcome == "missing_path")
             else:
-                unresolved[e["key"]] = unresolved.get(e["key"], 0) + 1
+                unresolved.append((i, e))
     return {"errors": errors, "recovered": recovered, "denied": denied,
-            "invalid": invalid, "unconfirmed": sum(unresolved.values()), "pending": pending}
+            "invalid": invalid, "unconfirmed": len(unresolved), "pending": pending,
+            "missing_path": missing, "equivalent_recovered": equivalent,
+            "reported_recovered": reported}
 
 
 class StreamLogger:
     def __init__(self, label, out=sys.stdout, clock=time.monotonic,
-                 now=lambda: time.strftime("%H:%M:%S")):
+                 now=lambda: time.strftime("%H:%M:%S"), repo_root=None):
         self.label, self.out, self.clock, self.now = label, out, clock, now
         self.session_id = None
+        self.repo_root = repo_root
         self._t0 = self._mark = self._last = 0.0
         self._wall = None
         self._seen = {}      # message id -> True
@@ -157,7 +222,15 @@ class StreamLogger:
                 self._s["tool_calls"] += 1
                 name = b.get("name", "?")
                 key, valid = _tool_key(name, b.get("input"))
-                event = {"key": key, "valid": valid, "outcome": "pending"}
+                inp = b.get("input")
+                event = {"key": key, "valid": valid, "outcome": "pending", "id": tid,
+                         "session": self.session_id}
+                if valid:
+                    scope = _read_scope(name, inp, self.repo_root)
+                    if scope:
+                        event["read_scope"] = scope
+                    if missing_path(name, inp, self.repo_root):
+                        event["path_absent"] = True
                 self._tool_events.append(event)
                 self._tools[tid] = (self._n_tools, name, t, event)
                 self._p("▶ T%d %s  %s" % (self._n_tools, b.get("name", "?"),
@@ -174,11 +247,25 @@ class StreamLogger:
             text = _content_text(b.get("content"))
             if b.get("is_error"):
                 guard = any(m in text for m in _GUARD_MARKERS)
+                # An error string alone cannot prove the file was absent.
+                message = text.strip().lower()
+                # Claude can wrap a native input/validation error in a tool_use_error tag.
+                if message.startswith("<tool_use_error>"):
+                    message = message[len("<tool_use_error>"):].lstrip()
+                if message.startswith("error:"):
+                    message = message[len("error:"):].lstrip()
+                missing = (event is not None and event.get("path_absent") and
+                           (message.startswith(("file does not exist", "file not found",
+                                                     "path does not exist", "no such file or directory"))
+                            or "존재하지 않는 경로는" in text))
+                invalid = message.startswith("inputvalidationerror:")
+                outcome = ("missing_path" if missing else "denied" if guard else
+                           "invalid" if invalid else "error")
                 if event is not None:
-                    event["outcome"] = "denied" if guard else "error"
+                    event["outcome"] = outcome
                 if guard:
                     self._s["denied"] += 1
-                self._p("✖ T%s %s  %.1fs  %s: %s" % (n, name, dt, "denied" if guard else "error",
+                self._p("✖ T%s %s  %.1fs  %s: %s" % (n, name, dt, outcome,
                                                     _trunc(text)))
             else:
                 if event is not None:

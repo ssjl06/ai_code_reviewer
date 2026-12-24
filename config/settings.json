@@ -21,6 +21,24 @@
            "command": "python3 -I \"$AI_REVIEW_KIT/review/hooks/guard.py\""}
         ]
       }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Read|Grep|Glob|Bash",
+        "hooks": [
+          {"type": "command", "timeout": 10,
+           "command": "python3 -I \"$AI_REVIEW_KIT/review/hooks/guard.py\""}
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Read|Grep|Glob|Bash",
+        "hooks": [
+          {"type": "command", "timeout": 10,
+           "command": "python3 -I \"$AI_REVIEW_KIT/review/hooks/guard.py\""}
+        ]
+      }
     ]
   }
 }

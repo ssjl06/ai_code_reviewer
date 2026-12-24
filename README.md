@@ -672,12 +672,19 @@ new model call. An incomplete run cannot approve, but confirmed blocking
 findings still request changes. Build/test results are separate.
 
 The runner counts tool-result failures across exploration and conclusion attempts.
-Only a successful retry of an identical tool/input is counted as recovered.
-A different path/tool may be a useful alternative, but is not automatically
-proof of recovery. Unconfirmed valid exploration errors, missing tool results,
+Recovery includes successful identical retries and equivalent Read requests
+(canonical file and same or covering explicit line range). A different tool or
+range can also recover evidence: the agent reports the failed and later
+successful tool-use IDs and the fact it verified. The runner checks both IDs
+against the actual stream; the semantic relationship remains model-reported,
+not independently proven. Unrelated success alone does not clear an error.
+PreToolUse checks explicit repository paths before charging the explore budget
+and suggests nearby names for verified missing paths. Post-tool failure hooks
+provide recovery guidance and reference IDs; missing-path probes and malformed
+inputs are not evidence failures. Unconfirmed valid execution errors, missing tool results,
 a stream processing error, or an explicit `essential_context_missing: true`
 make the chunk partial (its findings remain eligible but its lines are not
-marked seen). Invalid empty inputs and guard denials are counted separately
+marked seen). Invalid inputs and guard denials are counted separately
 and do not alone withhold approval. Model-reported limitations are visible;
 a nonessential note alone is not a failure. Read the unabridged coverage and
 model summaries in `open-issues.json`, `local-result.json`, and the

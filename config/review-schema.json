@@ -42,6 +42,21 @@
     },
     "incomplete_reason": {"type": ["string", "null"]},
     "diff_reviewed": {"type": "boolean"},
-    "essential_context_missing": {"type": "boolean", "description": "True when missing source evidence prevents a reliable conclusion on a material risk."}
+    "essential_context_missing": {"type": "boolean", "description": "True when missing source evidence prevents a reliable conclusion on a material risk."},
+    "evidence_recoveries": {
+      "type": "array",
+      "description": "Only for a real failed exploration call whose necessary fact was verified by a later successful alternative call. Use the hook reference IDs, not guessed IDs.",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["failed_id", "evidence_id", "reason"],
+        "properties": {
+          "failed_id": {"type": "string", "minLength": 1},
+          "evidence_id": {"type": "string", "minLength": 1},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 300}
+        }
+      }
+    }
   }
 }

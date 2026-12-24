@@ -112,6 +112,34 @@ class ReviewReportTest(IntegrationBase):
         self.assertIn('"invalid": 1', self.stdout)
         self.assertEqual(self.gh.statuses[-1]["state"], "success")
 
+    def test_typo_then_corrected_path_allows_complete_report(self):
+        self.assertEqual(self.run_report("tool_typo"), 0)
+        self.assertIn("COMPLETE", self.gh.issue_comments[0]["body"])
+        self.assertIn('"missing_path": 1', self.stdout)
+        self.assertEqual(self.gh.statuses[-1]["state"], "success")
+
+    def test_verified_alternative_tool_allows_complete_report(self):
+        self.assertEqual(self.run_report("tool_alternative"), 0)
+        self.assertIn("COMPLETE", self.gh.issue_comments[0]["body"])
+        self.assertIn('"reported_recovered": 1', self.stdout)
+        self.assertEqual(self.gh.statuses[-1]["state"], "success")
+
+    def test_corrected_tool_path_dry_run_is_complete_without_api(self):
+        out = os.path.join(self.tmp, "dry")
+        self.assertEqual(self.run_main("tool_typo", "--repo", self.R, "--dry-run",
+                                       "--base", self.BASE, "--head", self.C1,
+                                       "--out-dir", out, "--set", "publish_mode=report"), 0)
+        with open(os.path.join(out, "open-issues.json")) as f:
+            snap = json.load(f)
+        self.assertEqual((snap["event"], snap["coverage"]["status"]), ("APPROVE", "COMPLETE"))
+        self.assertEqual(self.gh.requests, [])
+
+    def test_unrelated_success_and_forged_recovery_stay_partial(self):
+        for scenario in ("tool_unrelated", "tool_forged_recovery"):
+            self.assertEqual(self.run_report(scenario), 0)
+            self.assertIn("PARTIAL", self.gh.issue_comments[0]["body"])
+            self.assertEqual(self.gh.statuses[-1]["state"], "failure")
+
     def test_excluded_only_push_updates_report_head_and_status(self):
         self.assertEqual(self.run_report("silent"), 0)
         self.gh.head = self.add_commit({"vendor/ignore.txt": "x\n"})

@@ -40,6 +40,8 @@ class RunnerTest(unittest.TestCase):
         self.env = {"PATH": os.environ["PATH"], "HOME": self.tmp.name,
                     "AI_REVIEW_LLM_BASE_URL": "http://x", "AI_REVIEW_LLM_API_KEY": "k"}
         self.chunk = {"index": 0, "files": ["a.c"], "diff": "d", "est_tokens": 100}
+        with open(os.path.join(self.paths["repo"], "a.c"), "w") as f:
+            f.write("int a;\n")
 
     def cfg(self, scn, resume="ok"):
         d = tempfile.mkdtemp(dir=self.tmp.name)
@@ -91,6 +93,12 @@ class RunnerTest(unittest.TestCase):
     def test_fallback_answer_decides_partial_too(self):
         r = self.run_scn("max_turns", "unreviewed")
         self.assertEqual((r["status"], r["error"]), ("partial", "diff not reviewed"))
+
+    def test_conclusion_accepts_alternative_evidence_from_exploration(self):
+        r = self.run_scn("tool_alternative_resume", "tool_recovery_answer")
+        self.assertEqual(r["status"], "ok")
+        self.assertEqual(r["stats"]["tool_health"]["reported_recovered"], 1)
+        self.assertEqual(r["stats"]["tool_health"]["unconfirmed"], 0)
 
     def test_report_logs_partial(self):
         out = io.StringIO()
