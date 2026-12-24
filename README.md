@@ -262,14 +262,14 @@ scheduled reviews and DRY_RUN / `review.local` without changing the review scope
 budgets, timeouts, quality-gate criteria or blocking thresholds. No extra LLM call is used
 to classify a task.
 
-| Config key | Default | Behaviour with opt-in global `effort=auto` |
+| Config key | Default | Behaviour with legacy global `effort=auto` |
 |---|---|---|
 | `effort` | `low` | Global policy for inherited task settings |
 | `effort_supported_levels` | `["low","high","xhigh","max"]` | Concrete effort levels supported by the configured backend |
 | `review_effort` | `inherit` | `low` for all initial review chunks (including CUDA, multi-file and large diffs) |
-| `quality_context_effort` | `inherit` | `high` for the whole-PR context analysis |
-| `quality_verify_effort` | `inherit` | `high` for independent finding verification |
-| `mention_effort` | `inherit` | `low` for simple greetings/acknowledgments; `high` for code questions and commands |
+| `quality_context_effort` | `inherit` | `low` for the whole-PR context analysis |
+| `quality_verify_effort` | `inherit` | `low` for independent finding verification |
+| `mention_effort` | `inherit` | `low` for all mentions, including code questions and commands |
 | `summary_effort` | `inherit` | `low` for PR-wide synthesis, Korean translation/reformatting and guideline overflow path selection |
 | `conclusion_effort` | `low` | Finish with existing evidence without tools; set `inherit` to keep the primary effort or choose a supported level |
 | `submit_effort` | `low` | Final brief StructuredOutput retry if the first conclusion has no usable answer |
@@ -287,13 +287,13 @@ Set both `conclusion_effort` and `submit_effort` to `inherit` (or a supported le
 
 `default` omits the kit's effort environment variable, preserving
 the Claude CLI/backend default behaviour. Task keys may use `inherit` (global policy,
-except conclusion which inherits its actual primary session). Use `auto` to select the
-task policy even if the global value is explicitly set. Invalid values fail configuration
+except conclusion which inherits its actual primary session). The legacy value `auto` always resolves to `low`, even when set on an individual task
+and the global value is explicitly set to another level. Invalid values fail configuration
 validation. The kit's `auto` is not Claude's own `auto` option.
 
-The default is low for all tasks, including verification, context, mentions and synthesis. An explicit `effort=auto` is optional, and its initial review policy is also low-first for every chunk. Keywords such as
-`if`, `for`, pointers or CUDA no longer promote an entire exploratory session to
-high effort. The default exploration cap is 20 tool calls and 30 turns; the
+Both the default and legacy `effort=auto` use low for every task, including verification,
+context, mentions, synthesis and retries. Neither diff complexity nor task type
+automatically raises effort. The default exploration cap is 20 tool calls and 30 turns; the
 reviewer should submit as soon as it has enough evidence, not exhaust the cap.
 Wall-clock time is also bounded independently of tool count: by default a chunk of
 up to 8,000 estimated diff tokens has a 300 s first-attempt limit (tool stop after
@@ -305,7 +305,7 @@ cannot approve; do not treat a timeout as evidence of complete coverage.
 These are subprocess caps, not a whole-PR latency guarantee (queueing, multiple
 chunks, optional verification and publishing add time).
 Independent candidate verification uses low effort by default; opt in to high with
-`--set quality_verify_effort=high`, or use the optional global `effort=auto` policy.
+`--set quality_verify_effort=high` only when explicitly needed.
 Verification cannot discover defects omitted by the initial review; use an explicit
 high review effort (and adjust the exploration cap if needed) for particularly
 sensitive repositories. Explicit task and global effort settings still take precedence.
@@ -353,7 +353,7 @@ candidates in batches (most severe first). Below the large-PR threshold, the kit
 skips the context session and verifies only candidates that can block under the
 configured severity/confidence thresholds or allege critical/security risk. A small
 PR with no eligible high-risk candidate incurs no verification call. Both paths
-use low by default, or high when explicitly requested (including opt-in auto effort). It seeks counterexamples in the calling
+use low by default (also for legacy auto), or high when explicitly requested. It seeks counterexamples in the calling
 code, invariants and related changes, then classifies each candidate:
 
 | Verification | Publication policy (`enforce`) |

@@ -30,13 +30,13 @@ class MentionCommandTest(MentionBase):
         self.assertEqual(self.mention_calls()[0]["effort"], "low")
         self.assertIn("[m1]", self.stdout)
 
-    def test_auto_effort_for_acknowledgment_and_judgment(self):
+    def test_auto_effort_is_low_for_acknowledgment_and_judgment(self):
         self.reviewed()
         self.mention("@ai-bot 고마워!")
         self.mention("@ai-bot 이건 왜 문제야?")
         self.script(mention=[{"out": answer("확인했습니다.")}])
         self.assertEqual(self.run_phases("--set", "effort=auto"), 0, self.stdout + self.stderr)
-        self.assertEqual([c["effort"] for c in self.mention_calls()], ["low", "high"])
+        self.assertEqual([c["effort"] for c in self.mention_calls()], ["low", "low"])
 
     def test_negated_plain_words_do_not_withdraw(self):
         self.reviewed()
