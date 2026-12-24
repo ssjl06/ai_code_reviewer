@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import List, Optional, Tuple
 
-from review import report
+from review import coverage, report
 from review.prompt import _fence
 from review.render import (MAX_BODY, _HEADS, _safe, issue_marker, render_inline, reply_marker,
                            state_marker, remaining_summary, remaining_list)
@@ -115,7 +115,7 @@ def mention_review(author: str, url: str, answer: str, state: dict, event: str, 
     evidence = state.get("review_evidence")
     if evidence:
         head += "\n\n### 최근 자동 검토 (Commit %s · 모델 보고 포함)\n%s" % (
-            evidence["sha"], evidence["text"])
+            evidence["sha"], coverage.public_brief(evidence["text"]))
     marker = state_marker(state)
 
     def build(extra: List[str]) -> str:

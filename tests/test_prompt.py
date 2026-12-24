@@ -63,7 +63,7 @@ class PromptTest(unittest.TestCase):
         for path in sorted(glob.glob(os.path.join(root, "agent", "*.md"))):
             with open(path, encoding="utf-8") as f:
                 texts.append(f.read())
-        self.assertEqual(len(texts), 14)  # 10 answer prompts + 4 agent files
+        self.assertEqual(len(texts), 15)  # 10 answer prompts + 5 agent files
         for t in texts:
             self.assertIn("StructuredOutput", t)
             for old in ("최종 JSON", "도구 호출 없이", "도구를 더 호출하지 말고", "도구를 호출하지 마라"):

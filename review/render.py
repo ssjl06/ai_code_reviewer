@@ -5,7 +5,7 @@ import json
 import re
 
 from review.ledger import SEV_RANK
-from review import report
+from review import coverage, report
 
 MARKER = "ai-review-state"
 MAX_BODY = 60000
@@ -17,7 +17,7 @@ FOLDED_MAX = 20     # entries of the folded section
 FOLDED_DETAIL = 200  # characters of detail shown per entry
 _PREV_HEAD = "### 이전 지적 처리 현황"
 _FOLDED_HEAD = "### 기존 이슈에 합쳐진 지적"
-_LATE_HEADS = ("### 조각별 요약", "### 미완료/실패 원인", "### 리뷰 범위")
+_LATE_HEADS = ("### 리뷰 범위",)
 _SEV_KO = {"critical": "치명", "major": "중대", "minor": "경미", "info": "참고"}
 _CAT_KO = {"bug": "버그", "security": "보안", "concurrency": "동시성", "memory": "메모리",
            "performance": "성능", "api-misuse": "API 오용", "maintainability": "유지보수",
@@ -139,15 +139,15 @@ def _reason(review: dict) -> str:
     if review.get("unclear_blocking"):
         return "이전 차단 지적 확인 필요"
     if review.get("incomplete"):
-        return "리뷰 미완료 조각 있음"
+        return "검토하지 못한 변경 범위 있음"
     if review.get("recheck_pending"):
         return "기존 이슈 재검토 미완료"
     # only the gaps that count (`aggregate.merge`): a recheck-only file does not
     gaps = review.get("gaps")
     if any(gaps is None or p in gaps for p in review.get("skipped") or ()):
-        return "생략된 파일 있음 (조각 수 한도)"
+        return "리뷰 범위 제한으로 생략된 파일 있음"
     if any(gaps is None or p in gaps for p in review.get("truncated") or ()):
-        return "잘린 변경 있음 (조각 크기 한도)"
+        return "리뷰 범위 제한으로 일부 변경 생략"
     if review.get("cut"):
         return "줄이 너무 길어 일부만 검토한 파일: " + _paths(review["cut"])
     if (review.get("coverage") or {}).get("status") in ("PARTIAL", "FAILED"):
@@ -281,23 +281,6 @@ def _sections(review: dict, body_only: list, meta: dict, state: dict = None,
     quality = review.get("quality") or {}
     if quality.get("suppressed"):
         secs.append("근거 검증으로 새 지적 후보 %d건 제외 (실행 로그 quality-audit 및 quality.json에 기록)" % quality["suppressed"])
-    cov = review.get("coverage")
-    if cov:
-        # Bounded model-reported checks; not the authoritative verdict or coverage.
-        notes = [n for n in cov["notes"] if n["summary"]]
-        if notes:
-            lines = ["### 주요 검토 내용 (모델 보고 · 조각별, 전체 판정 아님)"]
-            lines += ["- c%d: %s" % (n["chunk"], " ".join(n["summary"].split())[:300])
-                      for n in notes[:6]]
-            if len(notes) > 6:
-                lines.append("외 %d개 조각 (실행 로그 coverage-audit 참조)" % (len(notes) - 6))
-            secs.append("\n".join(lines))
-    if review.get("chunk_notes"):
-        secs.append("### 조각별 요약 (검토 상태)\n" + "\n\n".join(
-            "- " + s for s in review["chunk_notes"]))
-    if review.get("errors"):
-        secs.append("### 미완료/실패 원인\n" + "\n".join(
-            "- c%d: %s" % (i + 1, _cause_label(e)) for i, e in review["errors"]))
     scope = "리뷰 %d files · 생략 %d files" % (len(meta.get("reviewed", [])), len(meta.get("skipped", [])))
     if meta.get("skipped"):
         scope += " (%s)" % ", ".join("`%s`" % p for p in meta["skipped"])
@@ -306,16 +289,54 @@ def _sections(review: dict, body_only: list, meta: dict, state: dict = None,
             "`%s`" % p for p in review["truncated"]))
     if review.get("cut"):
         scope += " · 줄 잘림 %d files (%s)" % (len(review["cut"]), _paths(review["cut"]))
-    if review.get("incomplete"):
-        scope += " · 미완료 조각 " + ", ".join(str(i + 1) for i in review["incomplete"])
     secs.append("### 리뷰 범위\n" + scope)
     return secs
 
 
+def _summary_section(review):
+    summary = review.get("final_summary") or {}
+    checks = summary.get("checks") or []
+    sections = []
+    if summary.get("status") == "ok" and checks:
+        sections.append("### 주요 검토 내용 (모델 보고)\n" + "\n".join("- " + s for s in checks))
+    elif summary.get("status") in ("failed", "invalid_output", "timeout", "deadline"):
+        sections.append("주요 검토 내용의 종합 요약을 생성하지 못했습니다. 판정과 잔여 이슈는 실제 검토 결과를 따릅니다.")
+    # Do not lose a model-reported limitation just because it was not a hard
+    # coverage failure. Deduplicate and show whole notes with no execution IDs.
+    notes = dict.fromkeys(" ".join(n["limitation"].split())
+                          for n in (review.get("coverage") or {}).get("notes", [])
+                          if n.get("limitation") and n["limitation"].strip())
+    if notes:
+        shown = [n for n in notes if len(n) <= 180 and not re.search(
+            r"(?i)\b(?:c\d+|chunk\s+\d+)\b|(?:조각|청크)\s*\d+", n)][:3]
+        rows = ["### 검토 유의 사항 (모델 보고)"] + ["- " + n for n in shown]
+        if len(shown) < len(notes):
+            rows.append("추가 유의 사항 %d건 (실행 로그 coverage-audit 참조)" % (len(notes) - len(shown)))
+        sections.append("\n".join(rows))
+    return "\n\n".join(sections)
+
+
+def _incomplete_files(cov):
+    """Expose affected files, not the runner's execution partition or raw errors."""
+    files = cov.get("incomplete_files") or []
+    if not files:
+        return ""
+    rows = ["**검토 미완료 파일: %d개**" % len(files)]
+    for path in files[:8]:
+        # Use known codes only; arbitrary subprocess errors belong in the audit.
+        causes = cov.get("file_errors", {}).get(path, [])
+        labels = sorted({_CAUSES.get(c.partition(" → ")[0], "검토 미완료") for c in causes})
+        suffix = " — " + ", ".join(labels) if labels else ""
+        rows.append("- `%s`%s" % (path, suffix))
+    if len(files) > 8:
+        rows.append("외 %d개 파일 (실행 로그 coverage-audit 참조)" % (len(files) - 8))
+    return "\n".join(rows)
+
+
 def render_body(review: dict, body_only: list, meta: dict, state: dict) -> str:
     mins, secs = divmod(int(round(meta["duration_s"])), 60)
-    footer = "<sub>%s · %s chunks · %dm%02ds · %s</sub>\n%s" % (
-        meta["model"], meta["chunks"], mins, secs, meta["range"], state_marker(state))
+    footer = "<sub>%s · %dm%02ds · %s</sub>\n%s" % (
+        meta["model"], mins, secs, meta["range"], state_marker(state))
 
     issues = report.from_review(review)
     head = _safe(_head(review))
@@ -323,17 +344,20 @@ def render_body(review: dict, body_only: list, meta: dict, state: dict) -> str:
         head += "\n\nAI 판정은 별도 Commit Status로 게시합니다. GitHub의 사람 승인 및 CI 검사를 대체하지 않습니다."
     cov = review.get("coverage")
     if cov:
-        t = cov["tool_health"]
-        head += ("\n\n**검토 수행 상태: %s** · 대상 파일 %d/%d · 완료 조각 %d/%d"
-                 "\n\n도구 오류 %d (동일 호출 성공으로 복구 %d · 가드 거부 %d · 잘못된 입력 %d · 복구 미확인 %d) · 응답 미수신 %d"
+        head += ("\n\n**검토 수행 상태: %s** · 대상 파일 %d/%d"
                  "\n\nCommit: `%s` · 정적 코드 검토만 수행 (빌드/테스트 결과와 별도)"
                  % (cov["status"], len(cov["complete_files"]), cov["target_files"],
-                    cov["complete_chunks"], cov["chunks"], t["errors"], t["recovered"],
-                    t["denied"], t["invalid"], t["unconfirmed"], t["pending"], meta.get("head", state.get("sha", ""))))
+                    meta.get("head", state.get("sha", ""))))
+        incomplete = _incomplete_files(cov)
+        if incomplete:
+            head += "\n\n" + _safe(incomplete)
+        if review.get("recheck_pending"):
+            head += "\n\n기존 이슈 %d건의 재검토가 아직 완료되지 않았습니다." % len(review["recheck_pending"])
     evidence = state.get("review_evidence")
     if evidence and cov and not cov["chunks"]:
         head += _safe("\n\n**이전 자동 검토 (Commit %s · 모델 보고 포함)**\n%s" %
-                      (evidence["sha"], evidence["text"]))
+                      (evidence["sha"], coverage.public_brief(evidence["text"])))
+    summary = _safe(_summary_section(review))
     active = remaining_list(issues)
 
     def build(**kw):
@@ -343,11 +367,11 @@ def render_body(review: dict, body_only: list, meta: dict, state: dict) -> str:
         return "\n\n".join([p for p in parts if p] + [footer])
 
     parts = build()
-    full = join([head, active] + parts)
+    full = join([head, summary, active] + parts)
     if len(full) <= MAX_BODY:
         return full
     parts = build(short_prev=True)
-    full = join([head, active] + parts)
+    full = join([head, summary, active] + parts)
     if len(full) <= MAX_BODY:
         return full
 
@@ -368,6 +392,8 @@ def render_body(review: dict, body_only: list, meta: dict, state: dict) -> str:
         compact = remaining_list(issues, limit)
         if len(compact) <= room():
             kept.append(compact)
+    if summary and len(summary) + 2 <= room() - reserve:
+        kept.insert(1, summary)
     early = [p for p in parts if not p.startswith((_FOLDED_HEAD,) + _LATE_HEADS)]
     late = [p for p in parts if p.startswith(_LATE_HEADS)]
     for p in early:

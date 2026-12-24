@@ -73,7 +73,8 @@ class ReviewReportTest(IntegrationBase):
         self.assertEqual(self.run_report("tool_unconfirmed"), 0)
         c = self.gh.issue_comments[0]
         self.assertIn("PARTIAL", c["body"])
-        self.assertIn("복구 미확인 1", c["body"])
+        self.assertIn("탐색 도구 실패 복구 또는 결과 수신 미확인", c["body"])
+        self.assertIn("복구 미확인 1", self.stdout)
         self.assertEqual(self.gh.statuses[-1]["state"], "failure")
         self.assertFalse(parse_state(c["body"])["complete"])
         self.assertEqual(self.run_report("tool_recovered"), 0)
@@ -96,7 +97,8 @@ class ReviewReportTest(IntegrationBase):
         self.assertEqual(self.run_report("tool_error_resume"), 0)
         c = self.gh.issue_comments[0]
         self.assertIn("PARTIAL", c["body"])
-        self.assertIn("복구 미확인 1", c["body"])
+        self.assertIn("탐색 도구 실패 복구 또는 결과 수신 미확인", c["body"])
+        self.assertIn("복구 미확인 1", self.stdout)
         self.assertEqual(self.gh.statuses[-1]["state"], "failure")
 
     def test_explicit_material_context_gap_without_tool_error(self):
@@ -106,7 +108,8 @@ class ReviewReportTest(IntegrationBase):
 
     def test_invalid_input_count_does_not_alone_block(self):
         self.assertEqual(self.run_report("tool_invalid"), 0)
-        self.assertIn("잘못된 입력 1", self.gh.issue_comments[0]["body"])
+        self.assertNotIn("잘못된 입력", self.gh.issue_comments[0]["body"].split("<!--")[0])
+        self.assertIn('"invalid": 1', self.stdout)
         self.assertEqual(self.gh.statuses[-1]["state"], "success")
 
     def test_excluded_only_push_updates_report_head_and_status(self):

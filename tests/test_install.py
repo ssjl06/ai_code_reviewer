@@ -262,7 +262,7 @@ class InRepoRunTest(InstallBase):
 
         with open(rec, encoding="utf-8") as f:
             recs = [json.loads(x) for x in f]
-        self.assertEqual(len(recs), 1)  # one chunk: src/k.cu only
+        self.assertEqual(len(recs), 2)  # primary review and one summary session
         r = recs[0]
         self.assertEqual(r["settings"], os.path.join(self.kit_dst, "config", "settings.json"))
         self.assertEqual(os.path.realpath(r["kit"]), self.kit_dst)
@@ -272,6 +272,10 @@ class InRepoRunTest(InstallBase):
                          r["inside"])
         self.assertEqual(r["outside"]["rc"], 0, r["outside"])
         self.assertIn('"permissionDecision": "deny"', r["outside"]["out"])
+        synthesis = recs[1]
+        self.assertIn("pr-summary", synthesis["agents"])
+        self.assertIn('"permissionDecision": "deny"', synthesis["inside"]["out"])
+        self.assertIn('"permissionDecision": "deny"', synthesis["outside"]["out"])
 
         with open(log, encoding="utf-8") as f:
             stdin = "\n".join(json.loads(x)["stdin"] for x in f)

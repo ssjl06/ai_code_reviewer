@@ -31,6 +31,14 @@ class ConfigTest(unittest.TestCase):
             "**/*.min.js", "**/*.pb.go", "**/*_pb2.py", ".github/ai-review/**",
             ".github/ai-review-rules/**"])
 
+    def test_final_summary_timeout(self):
+        self.assertEqual(load_config()["final_summary_timeout_s"], 90)
+        for value in (0, 1, 300):
+            self.assertEqual(load_config(overrides={"final_summary_timeout_s": value})["final_summary_timeout_s"], value)
+        for value in (-1, 301, True, None, "90"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "final_summary_timeout_s"):
+                load_config(overrides={"final_summary_timeout_s": value})
+
     def test_mention_defaults(self):
         c = load_config()
         for k, v in [("mention_explore_budget", 20), ("mention_session_s", 600),

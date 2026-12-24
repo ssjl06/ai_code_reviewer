@@ -175,6 +175,18 @@ def main():
                                 "env_keys": sorted(os.environ)}) + "\n")
     scn = opts["--resume-scenario"] if "--resume" in argv else opts["--scenario"]
     sid = argv[argv.index("--resume") + 1] if "--resume" in argv else "sess-fake"
+    if "pr-summary" in argv:
+        # The summary is a different, presentation-only structured response.
+        if scn == "summary_crash":
+            sys.exit(2)
+        if scn == "summary_invalid":
+            result(sid, structured_output={"checks": ["조각 1의 결과"]})
+        elif scn == "summary_hang":
+            time.sleep(60)
+        else:
+            result(sid, structured_output={"checks": ["커널 호출 관계와 배열 접근을 확인했다.",
+                                                      "변경 사항의 사용처를 검토했다."]})
+        return
     if scn == "crash":
         print("boom: crashed", file=sys.stderr)
         sys.exit(2)
@@ -205,7 +217,7 @@ def main():
     elif scn == "unreviewed":
         result(sid, structured_output=dict(OUT, diff_reviewed=False,
                                            incomplete_reason="변경 줄을 판단하지 못했다"))
-    elif scn == "silent":
+    elif scn in ("silent", "summary_crash", "summary_invalid", "summary_hang"):
         result(sid, structured_output={"summary": "s", "findings": [],
                                        "previous_findings": [], "incomplete_reason": None,
                                        "diff_reviewed": True})

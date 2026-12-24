@@ -8,6 +8,7 @@
   "quality_verify_effort": "inherit",
   "mention_effort": "inherit",
   "summary_effort": "inherit",
+  "final_summary_timeout_s": 90,
   "conclusion_effort": "inherit",
   "submit_effort": "inherit",
   "chunk_max_tokens": 20000,

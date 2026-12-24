@@ -9,7 +9,7 @@ import time
 from typing import Dict, List, Optional
 
 from review import cli_util as cu
-from review import rules, report, coverage, publish_report
+from review import rules, report, coverage, publish_report, final_summary
 from review import scope as sc
 from review.aggregate import merge, split_inline
 from review.claude_cmd import write_agents_file
@@ -300,6 +300,8 @@ def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, descri
             review["event"] = "COMMENT"
     review["waived_now"] = int((scope["prev"] or {}).get("waived_now") or 0)
     _log_matches(review)
+    review["final_summary"] = final_summary.generate(review, scope["mode"], cfg, repo, out_dir, env, deadline)
+    log("summary-audit " + json.dumps(dict(head=head, **review["final_summary"]), ensure_ascii=False))
     inline, body_only = split_inline(review["findings"],
                                      line_map(scope["pr_files"], "right_lines"))
     state = (sc.settle_state(head, review, scope) if settle
@@ -308,7 +310,7 @@ def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, descri
         state["review_base"] = scope["base"]
     if cfg["publish_mode"] in ("compact", "report"):
         if chunks:
-            state["review_evidence"] = {"sha": head, "text": coverage.brief(review["coverage"])}
+            state["review_evidence"] = {"sha": head, "text": coverage.brief(review["coverage"], review["final_summary"])}
         elif (scope.get("prev") or {}).get("review_evidence"):
             state["review_evidence"] = scope["prev"]["review_evidence"]
         # No inline posts: all new findings are in the canonical report.
@@ -326,7 +328,7 @@ def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, descri
     report.write_snapshot(out_dir, head, review["event"], remaining,
                           mode=scope["mode"], complete=review["complete"],
                           approvable=review["approvable"], chunk_summaries=review["summaries"],
-                          coverage=review["coverage"])
+                          coverage=review["coverage"], final_summary=review["final_summary"])
     log("검토 완전성: %s · 대상 파일 %d/%d · 완료 조각 %d/%d · 도구 오류 %d · 복구 미확인 %d" % (
         review["coverage"]["status"], len(review["coverage"]["complete_files"]),
         review["coverage"]["target_files"], review["coverage"]["complete_chunks"], len(chunks),

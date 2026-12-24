@@ -67,9 +67,11 @@ class IntegrationBase(unittest.TestCase):
         self.stdout = out.getvalue()
         return rc
 
-    def fake_calls(self):
+    def fake_calls(self, include_summary=False):
+        """Exploration calls by default; synthesis tests inspect all distinct sessions."""
         with open(self.log, encoding="utf-8") as f:
-            return [json.loads(x) for x in f]
+            rows = [json.loads(x) for x in f]
+        return rows if include_summary else [r for r in rows if "pr-summary" not in r["argv"]]
 
 
 class IntegrationTest(IntegrationBase):
@@ -150,7 +152,7 @@ class IntegrationTest(IntegrationBase):
         self.assertEqual(rc, 0)
         posted = self.gh.posted[-1]
         self.assertEqual(posted["event"], "COMMENT")
-        self.assertIn("생략된 파일 있음 (조각 수 한도)", posted["body"])
+        self.assertIn("리뷰 범위 제한으로 생략된 파일 있음", posted["body"])
         self.assertEqual(self.gh.dismissed, [])
 
     def test_dry_run_posts_nothing(self):

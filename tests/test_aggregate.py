@@ -1,6 +1,7 @@
 import unittest
 
 from review.aggregate import finding_id, merge, normalize_path, split_inline
+from review import coverage
 from review.config import load_config
 from review.render import render_body
 
@@ -280,11 +281,15 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(r["summaries"], ["[c1] one (참고: turns)", "[c2] two"])
 
     def test_model_note_reaches_pr_body(self):
-        r = run([res(0, [], summary="one", reason="호출부를 확인하지 못했다")])
+        results = [res(0, [], summary="one", reason="호출부를 확인하지 못했다")]
+        r = run(results)
+        r["coverage"] = coverage.summarize({"targets": [{"path": "a.cu"}], "mode": "full"},
+                                            [{"index": 0, "files": ["a.cu"]}], results, r)
         meta = {"model": "m", "chunks": 1, "duration_s": 1, "range": "a..b", "mode": "full",
                 "reviewed": ["a.cu"], "skipped": []}
         body = render_body(r, [], meta, {"v": 2})
-        self.assertIn("[c1] 검토 완료 (참고: 호출부를 확인하지 못했다)", body)
+        self.assertIn("- 호출부를 확인하지 못했다", body)
+        self.assertNotIn("[c1]", body)
         self.assertNotIn("미완료", body)
 
     def test_previous_note_carried(self):

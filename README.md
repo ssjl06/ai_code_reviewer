@@ -266,7 +266,7 @@ to classify a task.
 | `quality_context_effort` | `inherit` | `high` for the whole-PR context analysis |
 | `quality_verify_effort` | `inherit` | `high` for independent finding verification |
 | `mention_effort` | `inherit` | `low` for simple greetings/acknowledgments; `high` for code questions and commands |
-| `summary_effort` | `inherit` | `low` for Korean translation/reformatting and guideline overflow path selection |
+| `summary_effort` | `inherit` | `low` for PR-wide synthesis, Korean translation/reformatting and guideline overflow path selection |
 | `conclusion_effort` | `inherit` | Keep the primary session's effort when finishing analysis without tools |
 | `submit_effort` | `inherit` | `low` when re-submitting the existing answer as StructuredOutput |
 
@@ -411,8 +411,8 @@ review, including mention reviews, reports the entire known open issue ledger:
 new findings, previous unresolved findings, and previous findings that need
 rechecking. Resolved/waived issues do not count as remaining. A new inline
 comment is posted only for a new issue. Severity totals and verdicts are derived
-from the ledger, not the LLM's chunk summaries. Chunk notes describe coverage
-only; zero known remaining issues is not proof of complete coverage.
+from the ledger, not the LLM's chunk summaries. Zero known remaining issues is
+not proof of complete coverage.
 
 The Actions artifact open-issues.json retains the unabridged list of issue
 records available at review time (old state markers may already have shortened
@@ -422,6 +422,36 @@ as needing recheck, rather than asserting earlier issues are confirmed at the
 new head. GitHub body length limits may shorten the list, with the omitted count
 and artifact reference shown. In an already installed workflow, add
 ${{ runner.temp }}/ai-review/**/open-issues.json to the artifact path list.
+
+### PR-wide review summary
+
+Chunking is an internal context-size and concurrency mechanism. The review body
+presents one PR-level narrative instead of per-chunk excerpts. After quality
+verification, issue deduplication, rechecks and the final verdict, a separate
+no-exploration, no-resume Claude session synthesizes up to four short Korean
+sentences about the reported checks. It receives bounded whole review notes,
+the actual final issue ledger and coverage, not another copy of the diff.
+Its prose is explicitly model-reported; neither the summary nor its failure
+can change the verdict, issue counts, coverage or commit gate. The detailed
+ledger and existing line comments remain authoritative.
+
+The summary uses `summary_effort` (low under the default auto policy).
+`final_summary_timeout_s` (default 90, range 0–300) limits the additional
+session; 0 disables it. It runs only after review, within the remaining review
+deadline (with a short publication margin), without taking time from primary
+analysis. No extra call is made for an unchanged head, or if no review notes
+exist. Invalid, failed or timed-out summaries leave the real review intact
+with a short availability notice instead of showing chopped excerpts.
+
+The PR body shows affected files for incomplete coverage, not chunk or tool
+execution counts. Up to eight incomplete files and three whole distinct
+model-reported limitations are shown; additional entries are counted and
+available in `coverage-audit`. Full per-chunk evidence remains in the Actions
+step summary, logs and `open-issues.json`. The latter also includes
+`final_summary` (status and checks); its `summary-audit` log row is available
+on GHES without artifacts. Compact/report markers carry only the consolidated
+previous automatic review evidence; legacy chunk excerpts are not re-rendered
+by later mention/waiver updates. CI and DRY_RUN use the same pipeline.
 
 ### Developer pre-push review (Claude Code Skill)
 
