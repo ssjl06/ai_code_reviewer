@@ -88,29 +88,45 @@ class AbsoluteEndTest(SimBase):
     def test_the_40_chunk_limit_is_685(self):
         self.assertEqual(chunk_limit(self.cfg, 40), 685)
 
-    def test_simulated_685_run_and_590_conclusion(self):
-        self.script = lambda text, sid: (685, None, "s") if text == "P" else (590, KO, "s")
+    def test_simulated_685_run_and_110_conclusion(self):
+        self.script = lambda text, sid: (685, None, "s") if text == "P" else (110, KO, "s")
         r, took = self.one()
-        self.assertEqual((r["status"], r["error"], took), ("ok", "timeout", 1275))
+        self.assertEqual((r["status"], r["error"], took), ("ok", "timeout", 795))
         self.assertLessEqual(took, 685 + 600)
 
     def test_conclusion_is_cut_at_the_absolute_end(self):
         self.script = lambda text, sid: (685, None, "s") if text == "P" else (9999, KO, "s")
         r, took = self.one()
         self.assertEqual((r["status"], r["error"], took),
-                         ("incomplete", "timeout → timeout", 1285))
+                         ("incomplete", "timeout → timeout", 895))
 
-    def test_conclusion_gets_what_remains(self):
-        self.script = lambda text, sid: (400, None, "s") if text == "P" else (800, KO, "s")
+    def test_early_exploration_exit_does_not_donate_time_to_conclusion(self):
+        self.script = lambda text, sid: (400, None, "s") if text == "P" else (110, KO, "s")
         r, took = self.one()
-        self.assertEqual((r["status"], took), ("ok", 1200))
-        self.assertEqual(self.calls[1]["limit"], 885)
+        self.assertEqual((r["status"], took), ("ok", 510))
+        self.assertEqual(self.calls[1]["limit"], 120)
+
+    def test_timed_out_conclusion_can_submit_in_ten_seconds(self):
+        from review.prompt import SUBMIT_PROMPT
+        self.script = lambda text, sid: ((520, None, "s") if not sid else
+                                        (10, KO, sid) if text == SUBMIT_PROMPT else (300, None, sid))
+        r, took = self.one(limit=3600)
+        self.assertEqual((r["status"], took), ("ok", 650))
+        self.assertEqual([c["limit"] for c in self.calls[1:]], [120, 90])
+
+    def test_fallback_total_is_capped_even_with_long_attempt_caps(self):
+        self.cfg.update(fallback_timeout_s=60, conclusion_timeout_s=500, submit_timeout_s=500)
+        self.script = lambda text, sid: (10, None, "s") if not sid else (9999, None, sid)
+        r, took = self.one(limit=3600)
+        self.assertEqual((r["status"], took), ("incomplete", 70))
+        self.assertEqual([c["limit"] for c in self.calls[1:]], [40, 20])
 
     def test_global_deadline_caps_the_end(self):
         self.script = lambda text, sid: (685, None, "s") if text == "P" else (590, KO, "s")
         r, took = self.one(deadline_in=800)
         self.assertEqual((r["status"], took), ("incomplete", 800))
-        self.assertEqual(self.calls[1]["limit"], 115)
+        self.assertAlmostEqual(self.calls[1]["limit"], 115 * 2 / 3)
+        self.assertAlmostEqual(self.calls[2]["limit"], 115 / 3)
 
     def test_first_attempt_is_capped_by_the_deadline_too(self):
         self.script = lambda text, sid: (9999, None, "s")
@@ -125,7 +141,7 @@ class TimeStopTest(SimBase):
         self.assertEqual(chunk_limit(cfg, 40), 300)
         self.script = lambda text, sid: (900, None, "s") if not sid else (590, KO, sid)
         t0 = self.clock.now
-        rs = self.review(40, concurrency=1)
+        rs = self.review(40, concurrency=1, conclusion_timeout_s=600, submit_timeout_s=1)
         first = [c for c in self.calls if c["sid"] is None]
         self.assertLess(len(first), 40)
         for c in first:

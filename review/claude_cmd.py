@@ -70,7 +70,7 @@ def write_agents_file(md_path: str, out_dir: str, kind: SessionKind = REVIEW) ->
 
 def build_command(
     cfg: Dict[str, Any], agents_file: str, resume_session: Optional[str] = None,
-    kind: SessionKind = REVIEW, *, allow_explore: bool = True,
+    kind: SessionKind = REVIEW, *, allow_explore: bool = True, resume_turns: int = 4,
 ) -> List[str]:
     with open(kind.schema_path, "r", encoding="utf-8") as f:
         schema = json.dumps(json.load(f), separators=(",", ":"), ensure_ascii=False)
@@ -78,7 +78,7 @@ def build_command(
     if resume_session:
         cmd += ["--resume", resume_session]
     cmd += ["--agent", kind.agent_name, "--agents", agents_file, "--json-schema", schema]
-    cmd += ["--max-turns", "4" if resume_session else str(cfg["max_turns"])]
+    cmd += ["--max-turns", str(resume_turns if resume_session else cfg["max_turns"])]
     cmd += ["--tools", "" if resume_session or not allow_explore else "Read,Grep,Glob,Bash"]
     cmd += ["--permission-mode", "dontAsk", "--setting-sources", "user"]
     cmd += ["--settings", _SETTINGS_PATH, "--strict-mcp-config"]

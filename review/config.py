@@ -65,6 +65,10 @@ def load_config(
     seconds = config["final_summary_timeout_s"]
     if type(seconds) is not int or not 0 <= seconds <= 300:
         raise ValueError("final_summary_timeout_s must be an integer in [0, 300]")
+    for key, hi in (("conclusion_max_turns", 10), ("submit_max_turns", 10),
+                    ("conclusion_timeout_s", 1800), ("submit_timeout_s", 1800)):
+        if type(config[key]) is not int or not 1 <= config[key] <= hi:
+            raise ValueError("%s must be an integer in [1, %d]" % (key, hi))
     validate_effort(config)
     return _fit_turns(config)
 

@@ -49,6 +49,7 @@ class RunnerTest(unittest.TestCase):
         return {"claude_bin": binp, "chunk_timeout_s": 2, "fallback_timeout_s": 2, "max_turns": 10,
                 "llm_timeout_ms": 1000, "bash_timeout_ms": 1000, "explore_budget": 6, "deny_repeat_limit": 3, "deny_total_limit": 20,
                 "model": "m", "concurrency": 1, "deadline_s": 1000,
+                "conclusion_effort": "low", "submit_effort": "low",
                 "mention_explore_budget": 20, "mention_session_s": 2}
 
     def run_scn(self, scn, resume="ok", deadline=None, out=None, timeout_s=None):
@@ -216,7 +217,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(len(c), 2)
         a = c[1]["argv"]
         self.assertEqual((a[a.index("--resume") + 1], c[1]["stdin"]), ("sess-fake", FALLBACK_PROMPT))
-        self.assertEqual((a[a.index("--max-turns") + 1], a[a.index("--tools") + 1]), ("4", ""))
+        self.assertEqual((a[a.index("--max-turns") + 1], a[a.index("--tools") + 1]), ("2", ""))
 
     def test_fallback_output_reasked_in_korean(self):
         for first, cause in (("max_turns", "max_turns"), ("budget_stop", "budget")):
@@ -226,7 +227,7 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(r["output"]["findings"][0]["title"], "범위를 벗어난 읽기")
                 self.assertEqual([c["stdin"] for c in self.calls()[1:]],
                                  [FALLBACK_PROMPT, KOREAN_PROMPT])
-                self.assertEqual([c["effort"] for c in self.calls()], ["high", "high", "low"])
+                self.assertEqual([c["effort"] for c in self.calls()], ["high", "low", "low"])
 
     def test_budget_stop_fallback_fails(self):
         r = self.run_scn("budget_stop", "broken", timeout_s=LONG)
@@ -361,7 +362,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(r["error"], "no structured output → no structured output")
         self.assertEqual([c["stdin"] for c in self.calls()],
                          ["PROMPT", FALLBACK_PROMPT, SUBMIT_PROMPT])  # asked once more, not twice
-        self.assertEqual([c["effort"] for c in self.calls()], ["high", "high", "low"])
+        self.assertEqual([c["effort"] for c in self.calls()], ["high", "low", "low"])
 
     def test_prose_resume_is_asked_once_more_for_the_tool_call(self):
         r = self.run_scn("broken", "prose_then_submit")
@@ -371,13 +372,23 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual([x["stdin"] for x in c], ["PROMPT", FALLBACK_PROMPT, SUBMIT_PROMPT])
         a = c[2]["argv"]
         self.assertEqual((a[a.index("--resume") + 1], a[a.index("--tools") + 1],
-                          a[a.index("--max-turns") + 1]), ("sess-fake", "", "4"))
+                          a[a.index("--max-turns") + 1]), ("sess-fake", "", "2"))
         self.assertIsNone(c[2]["stop_at"])
 
-    def test_resume_that_hit_max_turns_or_the_clock_is_not_asked_again(self):
-        r = self.run_scn("broken", "max_turns")
-        self.assertEqual(r["error"], "no structured output → max_turns")
-        self.assertEqual(len(self.calls()), 2)
+    def test_resume_that_hit_max_turns_gets_one_submit_only_retry(self):
+        r = self.run_scn("broken", "max_then_submit")
+        self.assertEqual(r["status"], "ok")
+        self.assertEqual([c["stdin"] for c in self.calls()], ["PROMPT", FALLBACK_PROMPT, SUBMIT_PROMPT])
+        self.assertEqual([c["effort"] for c in self.calls()], ["high", "low", "low"])
+        self.assertEqual([c["argv"][c["argv"].index("--max-turns") + 1]
+                          for c in self.calls()[1:]], ["2", "2"])
+
+    def test_budget_answer_in_same_session_no_resume(self):
+        r = self.run_scn("budget_answer", timeout_s=LONG)
+        self.assertEqual((r["status"], r["error"]), ("ok", None))
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(r["stats"]["tool_health"]["denied"], 3)
+        self.assertEqual(r["stats"]["tool_health"]["unconfirmed"], 0)
 
     def test_text_json_extracted(self):
         r = self.run_scn("text_json")

@@ -9,6 +9,15 @@ from review.config import load_config
 
 
 class ConfigTest(unittest.TestCase):
+    def test_bounded_conclusion_defaults_and_validation(self):
+        cfg = load_config()
+        self.assertEqual((cfg["conclusion_max_turns"], cfg["submit_max_turns"],
+                          cfg["conclusion_timeout_s"], cfg["submit_timeout_s"]), (2, 2, 120, 90))
+        for key in ("conclusion_max_turns", "submit_max_turns", "conclusion_timeout_s", "submit_timeout_s"):
+            for value in (True, 0, -1, 1801, "2"):
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    load_config(overrides={key: value})
+
     def test_defaults_have_spec_values(self):
         c = load_config()
         self.assertEqual(c["chunk_max_tokens"], 20000)

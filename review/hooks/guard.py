@@ -16,7 +16,7 @@ EXPLORE_TOOLS = {"Read", "Grep", "Glob", "Bash"}
 GIT_SUBCOMMANDS = {"diff", "log", "show", "blame", "grep", "ls-files"}
 BUDGET_REASON = "탐색 예산 소진. 탐색 도구는 더 호출하지 말고 지금 StructuredOutput 도구로 최종 결과를 제출하라."
 STOP_REASON = "탐색 예산 소진 — 결론 단계로 전환"
-STOP_FILE = "budget-stop"  # created in the state dir once the guard stops a session
+STOP_FILE = "budget-stop"  # exploration ended; runner can still receive StructuredOutput
 DENY_REASON = "거부된 호출이 반복됨. 탐색 도구는 더 호출하지 말고 지금 StructuredOutput 도구로 최종 결과를 제출하라."
 DENY_STOP_REASON = "거부된 호출 반복 — 결론 단계로 전환"
 DENY_STOP_FILE = "deny-stop"  # like STOP_FILE, for a stop after too many rule denials
@@ -24,8 +24,8 @@ TIME_REASON = "탐색 시간 소진. 탐색 도구는 더 호출하지 말고 �
 TIME_STOP_REASON = "탐색 시간 소진 — 결론 단계로 전환"
 TIME_STOP_FILE = "time-stop"  # like STOP_FILE, for a stop at AI_REVIEW_STOP_AT
 ANSWER_TOOL = "StructuredOutput"  # how --json-schema delivers the final answer: never stopped
-_STOPS = {STOP_REASON: BUDGET_REASON, TIME_STOP_REASON: TIME_REASON, DENY_STOP_REASON: DENY_REASON}  # stop -> shown to the model
-_SHELL_META = set(";|&><$`(){}*?[]~\\\n\r")
+_STOPS = {STOP_REASON: BUDGET_REASON, TIME_STOP_REASON: TIME_REASON, DENY_STOP_REASON: DENY_REASON}
+_SHELL_META = set(";|&><$`(){}*?[]\\\n\r")
 _DIFFISH = ("--stat --shortstat --numstat --name-only --name-status --no-color --oneline -p --patch "
             "--no-patch --follow -M -w --word-diff --abbrev-commit --diff-filter= --format= --pretty=")
 _HIST = _DIFFISH + " --since= --until= --author= --grep= --merges --no-merges --graph --all -n"
@@ -54,6 +54,16 @@ def _operand_ok(tok):
     if tok.startswith(("/", "~")):
         return False
     return ".." not in re.split(r"[/:]", tok)
+
+
+def _git_ancestor_operand(tok):
+    """Allow literal Git rev~N, not shell home expansion or arbitrary tildes."""
+    rev, sep, path = tok.partition(":")
+    if tok.startswith(("-", "~", "/")) or (sep and ("~" in path or not path)):
+        return False
+    # A revision or range; ~ is only allowed as an ancestry suffix.
+    return all(re.fullmatch(r"[A-Za-z0-9_@][A-Za-z0-9_@./-]*(?:[~^][0-9]*)*",
+                            part) for part in re.split(r"\.{2,3}", rev))
 
 
 def _deny(what, hint):
@@ -175,6 +185,8 @@ def check_bash(command):
     for t in tokens[2:]:
         if t == "--":
             continue
+        if "~" in t and not _git_ancestor_operand(t):
+            return _deny("이 명령은", "Git 조상 리비전(HEAD~1 등)만 사용할 수 있다. " + _OUTSIDE_HINT)
         if t.startswith("-"):
             if not _option_ok(tokens[1], t):
                 return _deny("git 옵션 %s은(는)" % t, "그 옵션을 빼고 리뷰를 계속하라.")
@@ -199,7 +211,18 @@ def _bump(prefix, session_id, state_dir):
         f.seek(0)
         f.truncate()
         f.write(json.dumps({"count": count}))
-    return count
+        return count
+
+
+def _session_marker(state_dir, marker, session_id):
+    return os.path.join(state_dir, marker + "-" + hashlib.sha256(
+        (session_id or "").encode()).hexdigest())
+
+
+def _mark_stop(state_dir, marker, session_id):
+    # Global marker for runner diagnostics, session-local marker for the guard.
+    open(_session_marker(state_dir, marker, session_id), "a").close()
+    open(os.path.join(state_dir, marker), "a").close()
 
 
 def _call_key(event):
@@ -239,19 +262,17 @@ def check_denials(reason, event, state_dir, repeat_limit, total_limit):
         f.write(json.dumps({"count": total, "seen": seen}))
     if seen[key] < repeat_limit and total <= total_limit:
         return reason
-    open(os.path.join(state_dir, DENY_STOP_FILE), "a").close()
+    _mark_stop(state_dir, DENY_STOP_FILE, event.get("session_id"))
     return DENY_STOP_REASON
 
 
 def check_budget(session_id, state_dir, budget):
-    """Count one explore call for the session: None within budget, BUDGET_REASON on the
-    first overrun, STOP_REASON (and STOP_FILE) on later ones."""
+    """Count atomically. Every overrun is denied, never terminate the session."""
     count = _bump("budget", session_id, state_dir)
+    if count >= budget:
+        _mark_stop(state_dir, STOP_FILE, session_id)
     if count <= budget:
         return None
-    if count == budget + 1:
-        return BUDGET_REASON
-    open(os.path.join(state_dir, STOP_FILE), "a").close()
     return STOP_REASON
 
 
@@ -276,6 +297,13 @@ def decide(event, env):
         return stop
     if tool not in EXPLORE_TOOLS:
         return None
+    state = env["AI_REVIEW_STATE_DIR"]
+    sid = event.get("session_id")
+    # Once exploration is closed, even an invalid/parallel call cannot reopen it.
+    if os.path.exists(_session_marker(state, STOP_FILE, sid)):
+        return STOP_REASON
+    if os.path.exists(_session_marker(state, DENY_STOP_FILE, sid)):
+        return DENY_STOP_REASON
     inp = event.get("tool_input") or {}
     root = env["AI_REVIEW_REPO_ROOT"]
     reason = None
@@ -315,14 +343,10 @@ def _audit(state_dir, event, decision, reason):
 
 
 def output(reason):
-    """Hook JSON denying the call; on a stop reason also end the session (`continue` wins)."""
-    stop = reason in _STOPS
-    out = {"hookSpecificOutput": {
+    """Deny only exploration. A parallel batch must never abort StructuredOutput."""
+    return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
         "permissionDecisionReason": _STOPS.get(reason, reason)}}
-    if stop:
-        out.update({"continue": False, "stopReason": reason})
-    return out
 
 
 def _feedback(event, env):
@@ -346,9 +370,21 @@ def _feedback(event, env):
                     "대체 호출로 확인했다면 최종 evidence_recoveries에 실패 ID, 성공 ID와 "
                     "확인한 사실을 기록하라. 필수 근거가 여전히 없으면 essential_context_missing을 "
                     "true로 보고하라." % tid)
+            if tool == "Bash" and env.get("AI_REVIEW_REVISION_HINT") and any(
+                    msg in str(event.get("error", "")).lower() for msg in
+                    ("bad revision", "unknown revision", "ambiguous argument", "bad object")):
+                text += "\n" + env["AI_REVIEW_REVISION_HINT"]
     elif os.path.isfile(marker):
         text = "탐색 성공 참조 ID: %s. 실패한 검증의 대체 근거로 실제 사용한 경우에만 참조하라." % tid
     else:
+        text = ""
+    # The last permitted call can be enough; tell the model to answer without
+    # requiring it to waste a turn attempting one more call.
+    if os.path.isfile(_session_marker(state, STOP_FILE, sid)):
+        text = (text + "\n" + BUDGET_REASON).strip()
+    elif os.path.isfile(_session_marker(state, DENY_STOP_FILE, sid)):
+        text = (text + "\n" + DENY_REASON).strip()
+    if not text:
         return None
     return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}}
 

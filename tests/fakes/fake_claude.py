@@ -139,10 +139,11 @@ def result(sid, subtype="success", **extra):
     emit(ev)
 
 
-def budget_stop(sid):
+def budget_stop(sid, answer=False):
     """Call Read through the real guard hook until it stops the session, like claude would."""
     guard = os.path.join(os.environ["AI_REVIEW_KIT"], "review", "hooks", "guard.py")
     path = os.path.join(os.environ["AI_REVIEW_REPO_ROOT"], "a.c")
+    denied = 0
     for n in range(1, 100):
         tid = "tu-%d" % n
         emit({"type": "assistant", "session_id": sid, "message": {"id": "m%d" % n, "content": [
@@ -157,6 +158,11 @@ def budget_stop(sid):
              "content": "PreToolUse:Read hook error: %s" % reason if reason else "x"}]}})
         if hook.get("continue") is False:  # observed claude 2.1.x: success, empty result
             return result(sid, result="", terminal_reason="hook_stopped")
+        if reason:
+            denied += 1
+            if denied == 3:
+                # Parallel over-budget requests return errors; the model still gets a turn.
+                return result(sid, structured_output=OUT) if answer else result(sid, "error_max_turns")
 
 
 def main():
@@ -267,8 +273,13 @@ def main():
         result(sid, structured_output=MENTION_EN)
     elif scn == "mention_korean":  # resume answers only the Korean re-ask prompt
         result(sid, structured_output=MENTION if MENTION_ASK in stdin else MENTION_EN)
-    elif scn in ("budget_stop", "time_stop"):  # which one depends on the guard env
-        budget_stop(sid)
+    elif scn in ("budget_stop", "time_stop", "budget_answer"):  # stop type depends on env
+        budget_stop(sid, answer=scn == "budget_answer")
+    elif scn == "max_then_submit":
+        if "접수되지 않았다" in stdin:
+            result(sid, structured_output=OUT)
+        else:
+            result(sid, "error_max_turns")
     elif scn == "max_turns":
         result(sid, "error_max_turns")
     elif scn == "broken":

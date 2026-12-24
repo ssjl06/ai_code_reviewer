@@ -16,10 +16,11 @@ DIFF_REVIEWED_RULE = ("diff_reviewed는 프롬프트의 변경 줄을 끝까지 
 # answer names that tool, since "no more tool calls, print the JSON" made the model end in prose.
 SUBMIT_RULE = ("최종 결과는 StructuredOutput 도구를 한 번 호출해 제출한다. 텍스트로만 쓴 답은 "
                "접수되지 않는다. StructuredOutput은 탐색 도구가 아니므로 호출 횟수 제한과 무관하다.")
-SUBMIT_PROMPT = ("방금 답은 텍스트로만 쓰여 접수되지 않았다. 같은 내용을 스키마에 맞춰 지금 "
-                 "StructuredOutput 도구 호출로 제출하라. 다른 글은 쓰지 마라.")
+SUBMIT_PROMPT = ("아직 유효한 최종 결과가 접수되지 않았다. 이미 확보한 근거로 지금 스키마에 맞는 "
+                 "StructuredOutput 도구를 호출하라. 새 탐색, 분석 반복, 다른 글은 쓰지 마라. "
+                 "미확인 사항과 이전 판단을 숨기거나 임의로 바꾸지 마라.")
 FALLBACK_PROMPT = (
-    "탐색 도구(Read, Grep, Glob, Bash)는 더 호출하지 말고, 지금까지의 근거만으로 스키마에 맞는 "
+    "지금 StructuredOutput 도구를 호출해 제출하라. 탐색 도구(Read, Grep, Glob, Bash)는 더 호출하지 말고, 지금까지의 근거만으로 스키마에 맞는 "
     "최종 결과를 StructuredOutput 도구 호출로 제출하라. 텍스트로만 쓴 답은 접수되지 않는다. "
     "이 리뷰는 코드를 읽어서만 한다. 빌드, 컴파일, 실행, 테스트를 못 했다는 것은 사유가 아니며 "
     "언급하지 않는다. 탐색을 멈췄어도 변경 줄은 프롬프트에 있으므로 끝까지 읽고 판단해 findings에 "
