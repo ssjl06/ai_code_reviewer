@@ -66,7 +66,7 @@ class LocalTest(InstallBase):
         calls = [json.loads(line) for line in Path(self.calls).read_text().splitlines()]
         self.assertIn("test title", calls[0]["stdin"])
         self.assertNotIn("AI_REVIEW_BOT_PAT", calls[0]["env_keys"])
-        self.assertEqual(calls[0]["effort"], "high")
+        self.assertEqual(calls[0]["effort"], "low")
 
     def test_effort_override_reaches_local_review(self):
         self.run_local("silent", "--set", "review_effort=low")

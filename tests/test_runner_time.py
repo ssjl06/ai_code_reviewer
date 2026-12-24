@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from review.claude_runner import chunk_limit, run_all, run_chunk
+from review.claude_runner import chunk_limit, review_attempt_limit, run_all, run_chunk
 from review.config import load_config
 from review.prompt import FALLBACK_PROMPT, KOREAN_PROMPT
 
@@ -49,7 +49,8 @@ class SimBase(unittest.TestCase):
         sid = cmd[cmd.index("--resume") + 1] if "--resume" in cmd else None
         secs, out, new_sid = self.script(text, sid)
         self.calls.append({"text": text, "sid": sid, "limit": limit, "start": self.clock.now,
-                           "stop_at": env.get("AI_REVIEW_STOP_AT")})
+                           "stop_at": env.get("AI_REVIEW_STOP_AT"),
+                           "effort": env.get("CLAUDE_CODE_EFFORT_LEVEL")})
         cut = secs >= limit
         self.clock.now += min(secs, limit)
         if new_sid:
@@ -167,6 +168,42 @@ class TimeStopTest(SimBase):
         self.script = lambda text, sid: (0, KO, "s")
         self.assertEqual(self.review(1, left=60)[0]["status"], "ok")
         self.assertEqual(self.review(1, left=59.9)[0]["error"], "deadline")
+
+
+class AdaptiveAttemptLimitTest(SimBase):
+    def test_small_and_large_caps_do_not_extend_deadline_share(self):
+        for tokens, limit, expected in ((8000, 3600, 300), (8001, 3600, 600),
+                                        (8001, 425, 425), (8000, 100, 100)):
+            with self.subTest(tokens=tokens, limit=limit):
+                self.assertEqual(review_attempt_limit(self.cfg, {"est_tokens": tokens}, limit), expected)
+
+    def test_explicit_caps_can_be_tuned_or_disabled(self):
+        cfg = dict(self.cfg, review_attempt_timeout_s=900, review_small_attempt_timeout_s=450)
+        self.assertEqual(review_attempt_limit(cfg, {"est_tokens": 8000}, 3600), 450)
+        self.assertEqual(review_attempt_limit(cfg, {"est_tokens": 8001}, 3600), 900)
+        cfg.update(review_small_max_tokens=0)
+        self.assertEqual(review_attempt_limit(cfg, {"est_tokens": 8000}, 3600), 900)
+        cfg.update(review_attempt_timeout_s=0, review_small_attempt_timeout_s=0)
+        self.assertEqual(review_attempt_limit(cfg, {"est_tokens": 8000}, 3600), 3600)
+
+    def test_slow_model_without_tools_gets_hard_cut_and_low_resume(self):
+        self.script = lambda text, sid: (2400, None, "s") if not sid else (10, KO, sid)
+        t0 = self.clock.now
+        # Old per-chunk timeout, tool and turn overrides cannot bypass the new wall-clock cap.
+        rs = self.review(1, chunk_timeout_s=3600, explore_budget=50, max_turns=60)
+        self.assertEqual((rs[0]["status"], rs[0]["error"], self.clock.now - t0), ("ok", "timeout", 310))
+        self.assertEqual(self.calls[0]["limit"], 300)
+        self.assertEqual(float(self.calls[0]["stop_at"]) - t0, 225)
+        self.assertEqual(self.calls[1]["sid"], "s")
+        self.assertEqual(self.calls[1]["text"], FALLBACK_PROMPT)
+        self.assertEqual([c["effort"] for c in self.calls], ["low", "low"])
+
+    def test_timeout_never_turns_missing_output_into_approval(self):
+        self.script = lambda text, sid: (2400, None, "s")
+        result = self.review(1)[0]
+        self.assertEqual(result["status"], "incomplete")
+        self.assertIsNone(result["output"])
+        self.assertEqual([c["limit"] for c in self.calls], [300, 120, 90])
 
 
 class KoreanPassTest(SimBase):

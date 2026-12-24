@@ -193,6 +193,11 @@ def main():
             result(sid, structured_output={"checks": ["커널 호출 관계와 배열 접근을 확인했다.",
                                                       "변경 사항의 사용처를 검토했다."]})
         return
+    if "pr-verify" in argv and scn not in ("quality", "quality_failed", "quality_forged"):
+        # Unrelated review fixtures keep their original findings. The verifier has
+        # its own schema and should not consume the primary review's scripted reply.
+        result(sid, structured_output={"decisions": []})
+        return
     if scn == "crash":
         print("boom: crashed", file=sys.stderr)
         sys.exit(2)

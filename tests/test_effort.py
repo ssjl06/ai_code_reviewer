@@ -1,11 +1,11 @@
-"""Effort policy is deterministic: low for simple work, conservative otherwise."""
+"""Effort policy is deterministic: low-first discovery, high for verification."""
 import unittest
 
 from review.config import load_config
 from review.effort import (CONCRETE_LEVELS, ENV_KEY, LEVELS, TASK_KEYS, select_effort, simple_mention,
                            with_effort)
 
-CFG = load_config()
+CFG = load_config(overrides={"effort": "auto"})
 
 
 def chunk(path="src/a.py", old="x = 1", new="x = 2", **extra):
@@ -15,7 +15,15 @@ def chunk(path="src/a.py", old="x = 1", new="x = 2", **extra):
 
 
 class EffortTest(unittest.TestCase):
-    def test_auto_simple_review_and_risk(self):
+    def test_default_policy_uses_low_for_every_task(self):
+        cfg = load_config()
+        self.assertEqual(cfg["effort"], "low")
+        for task in TASK_KEYS:
+            with self.subTest(task=task):
+                self.assertEqual(select_effort(cfg, task, chunk("src/a.cu"), parent="high"), "low")
+        self.assertEqual(load_config(overrides={"effort_supported_levels": ["low"]})["effort"], "low")
+
+    def test_auto_review_is_low_even_for_risky_code(self):
         for path in ("src/a.py", "src/a.cpp", "README.md"):
             with self.subTest(path=path):
                 self.assertEqual(select_effort(CFG, "review_effort", chunk(path)), "low")
@@ -35,16 +43,16 @@ class EffortTest(unittest.TestCase):
                 ("CMakeLists.txt", "x = 1", "x = 2"),
                 ("unknown.xyz", "x = 1", "x = 2")):
             with self.subTest(path=path, new=new):
-                self.assertEqual(select_effort(CFG, "review_effort", chunk(path, old, new)), "high")
+                self.assertEqual(select_effort(CFG, "review_effort", chunk(path, old, new)), "low")
 
-    def test_auto_large_or_incomplete_or_recheck(self):
+    def test_auto_large_or_incomplete_or_recheck_starts_low(self):
         for item in (chunk(files=["a.py", "b.py"]), chunk(est_tokens=2001),
                      chunk(has_rechecks=True), chunk(cut={"src/a.py": [1]}),
                      chunk(diff="not a diff"), chunk(diff=chunk()["diff"] + "[truncated by ai-review]\n"),
-                     chunk(diff=chunk()["diff"] + "+x\n" * 40),
+                     chunk(diff=chunk()["diff"] + "+x\n" * 126 + "-x\n" * 44),
                      chunk(diff=chunk()["diff"] * 5), {}):
             with self.subTest(item=item):
-                self.assertEqual(select_effort(CFG, "review_effort", item), "high")
+                self.assertEqual(select_effort(CFG, "review_effort", item), "low")
 
     def test_auto_phase_defaults(self):
         for key, level in (("quality_context_effort", "high"), ("quality_verify_effort", "high"),
@@ -113,9 +121,10 @@ class EffortTest(unittest.TestCase):
                 load_config(overrides={"effort_supported_levels": invalid})
 
     def test_auto_requires_every_possible_level_before_review(self):
-        for only in (["low"], ["high"], []):
-            with self.subTest(only=only), self.assertRaisesRegex(ValueError, "review_effort=auto"):
-                load_config(overrides={"effort_supported_levels": only})
+        for only, task in ((["low"], "quality_context_effort"), (["high"], "review_effort"),
+                           ([], "review_effort")):
+            with self.subTest(only=only), self.assertRaisesRegex(ValueError, task + "=auto"):
+                load_config(overrides={"effort": "auto", "effort_supported_levels": only})
         # A backend may support only one concrete level if no active policy can request another.
         cfg = load_config(overrides={"effort_supported_levels": ["high"], "effort": "high",
                                      "conclusion_effort": "inherit", "submit_effort": "inherit"})

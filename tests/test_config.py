@@ -24,8 +24,8 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(c["max_chunks"], 40)
         self.assertEqual(c["recheck_max_chars"], 8000)
         self.assertEqual(c["concurrency"], 3)
-        self.assertEqual(c["max_turns"], 60)
-        self.assertEqual(c["explore_budget"], 50)
+        self.assertEqual(c["max_turns"], 30)
+        self.assertEqual(c["explore_budget"], 20)
         self.assertEqual(c["deny_repeat_limit"], 3)
         self.assertEqual(c["deny_total_limit"], 20)
         self.assertEqual(c["deadline_s"], 18000)
@@ -39,6 +39,17 @@ class ConfigTest(unittest.TestCase):
             "vendor/**", "third_party/**", "**/*.lock", "**/package-lock.json",
             "**/*.min.js", "**/*.pb.go", "**/*_pb2.py", ".github/ai-review/**",
             ".github/ai-review-rules/**"])
+
+    def test_review_attempt_caps(self):
+        cfg = load_config()
+        self.assertEqual((cfg["review_attempt_timeout_s"], cfg["review_small_attempt_timeout_s"],
+                          cfg["review_small_max_tokens"]), (600, 300, 8000))
+        for key, hi in (("review_attempt_timeout_s", 3600), ("review_small_attempt_timeout_s", 3600),
+                        ("review_small_max_tokens", 1000000)):
+            self.assertEqual(load_config(overrides={key: 0})[key], 0)
+            for value in (-1, hi + 1, True, "300"):
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    load_config(overrides={key: value})
 
     def test_final_summary_timeout(self):
         self.assertEqual(load_config()["final_summary_timeout_s"], 90)
@@ -66,7 +77,7 @@ class ConfigTest(unittest.TestCase):
                 json.dump({"concurrency": 2}, f)
             c = load_config(path, {"max_chunks": 4})
         self.assertEqual((c["concurrency"], c["max_chunks"]), (2, 4))
-        self.assertEqual(c["max_turns"], 60)
+        self.assertEqual(c["max_turns"], 30)
 
     def test_max_turns_raised_to_fit_budget(self):
         err = io.StringIO()
