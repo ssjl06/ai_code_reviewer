@@ -228,20 +228,22 @@ All keys are in `config/defaults.json`. Unknown keys are rejected. Override them
 | Key | Default | Meaning |
 |---|---|---|
 | `model` | `deepseek-v4-flash` | model name sent to LiteLLM |
-| `effort` / per-task effort keys | `auto` / `inherit` | reasoning effort of each Claude subprocess; see below |
+| `effort` / per-task effort keys | `low` / `inherit` | reasoning effort of each Claude subprocess; see below |
 | `chunk_max_tokens` | 20000 | chunk size (estimated as characters / 3.5) |
 | `max_chunks` | 40 | ceiling on chunks per run, so a large PR is not cut off; in practice `deadline_s` limits how many run, and chunks past it stay unreviewed for the next run |
 | `recheck_max_chars` | 8000 | characters of recheck context per chunk, on top of its diff: the lines around each open issue shown again on every new head. The first issue of a chunk is always shown, with less context if needed; a later one that does not fit is rechecked on the next run |
 | `concurrency` | 3 | parallel `claude` sessions |
-| `max_turns` | 60 | turns per session; raised (with a warning) to at least `explore_budget + 4` |
-| `explore_budget` | 50 | Read/Grep/Glob/Bash calls per session; all calls past the limit are denied without aborting the session; the last permitted tool result tells the model to submit StructuredOutput |
+| `max_turns` | 30 | turns per session; raised (with a warning) to at least `explore_budget + 4` |
+| `explore_budget` | 20 | Read/Grep/Glob/Bash calls per session; all calls past the limit are denied without aborting the session; the last permitted tool result tells the model to submit StructuredOutput |
 | `deny_repeat_limit` | 3 | denials of the identical call (same tool and input; Bash whitespace ignored) per session; the 3rd closes exploration for that session but leaves StructuredOutput available. Env `AI_REVIEW_DENY_REPEAT_LIMIT` |
 | `deny_total_limit` | 20 | rule denials of any kind per session; the 21st closes exploration the same way. A denied call never uses the explore budget, and its message says so and names the allowed tool to use instead (Read, Glob, Grep, read-only git), so different honest mistakes do not end the exploration (each denied call still costs a turn). Each chunk's Actions log line lists what was denied, e.g. `[c2] 거부된 호출 7건: make×3 cat×2 Read(저장소 밖)×2`. The old `deny_limit` key is ignored with a warning. Env `AI_REVIEW_DENY_TOTAL_LIMIT` |
 | `llm_timeout_ms` / `bash_timeout_ms` | 600000 / 60000 | per request / per git command |
 | `chunk_timeout_s` / `fallback_timeout_s` | 3600 / 600 | ceiling per chunk / Korean re-ask, and the conclusion's share. A chunk's limit is `min(chunk_timeout_s, deadline_s / rounds - fallback_timeout_s)`, at least 300 s, where rounds is chunks / `concurrency` rounded up. The first attempt and the conclusion share one absolute end, limit + `fallback_timeout_s` after the chunk starts and never past the deadline: the conclusion also has a separate total cap of fallback_timeout_s from the end of exploration; unused exploration time is not carried over. Exploring stops `min(5 min, limit / 4)` before that limit, so never at the start (at 225 s of a 300 s limit): the guard denies further exploration, leaving the same session able to answer |
+| `review_attempt_timeout_s` / `review_small_attempt_timeout_s` | 600 / 300 | Additional hard wall-clock caps on the first review subprocess; the small cap applies when estimated diff tokens are at most the small threshold. Each cap can be disabled with 0. The existing chunk/overall deadline can only shorten them. Soft tool stop precedes each actual limit; bounded conclusion resumes still get their own time. Not used for mentions, context, verification, translation or summary. |
+| `review_small_max_tokens` | 8000 | Estimated diff token threshold for the smaller first-attempt cap; set 0 to disable the threshold |
 | `conclusion_max_turns` / `submit_max_turns` | 2 / 2 | turn caps for the first conclusion-only resume and the final submit-only retry; both have no exploration tools |
 | `conclusion_timeout_s` / `submit_timeout_s` | 120 / 90 | per-resume wall-clock caps, further bounded by fallback_timeout_s and the absolute deadline; a share is reserved for the last retry |
-| `deadline_s` | 18000 | whole run (300 min; the job's `timeout-minutes` is 360, leaving 60 min for checkout and posting). The per-chunk limit comes from it: up to 3 chunks get 60 min, 23 chunks (8 rounds) about 27 min, and 40 chunks (14 rounds), when files pack badly, about 11 min with about 8.5 min of exploring. A chunk is not started with under 60 s left: it ends `incomplete` with `deadline` and the next run reviews it. Korean re-asks run after every chunk has finished, `concurrency` at a time, each limited by `fallback_timeout_s` and by 5 min past the deadline, which leaves 15 min of the job for checkout and posting. Raise both together |
+| `deadline_s` | 18000 | whole run (300 min; the job's `timeout-minutes` is 360, leaving 60 min for checkout and posting). The deadline-derived upper bound is further shortened by the first-attempt caps. A chunk is not started with under 60 s left: it ends `incomplete` with `deadline` and the next run reviews it. Korean re-asks run after every chunk has finished, `concurrency` at a time, each limited by `fallback_timeout_s` and by 5 min past the deadline, which leaves 15 min of the job for checkout and posting. Raise both together |
 | `block_severities`, `block_confidence` | critical, major; 80 | what blocks |
 | `min_confidence` | 50 | findings below this are dropped |
 | `mention_explore_budget` | 20 | tool calls per mention session |
@@ -260,11 +262,11 @@ scheduled reviews and DRY_RUN / `review.local` without changing the review scope
 budgets, timeouts, quality-gate criteria or blocking thresholds. No extra LLM call is used
 to classify a task.
 
-| Config key | Default | Behaviour with global `effort=auto` |
+| Config key | Default | Behaviour with opt-in global `effort=auto` |
 |---|---|---|
-| `effort` | `auto` | Global policy for inherited task settings |
+| `effort` | `low` | Global policy for inherited task settings |
 | `effort_supported_levels` | `["low","high","xhigh","max"]` | Concrete effort levels supported by the configured backend |
-| `review_effort` | `inherit` | Select `low` for small, simple chunks; otherwise `high` |
+| `review_effort` | `inherit` | `low` for all initial review chunks (including CUDA, multi-file and large diffs) |
 | `quality_context_effort` | `inherit` | `high` for the whole-PR context analysis |
 | `quality_verify_effort` | `inherit` | `high` for independent finding verification |
 | `mention_effort` | `inherit` | `low` for simple greetings/acknowledgments; `high` for code questions and commands |
@@ -289,15 +291,26 @@ except conclusion which inherits its actual primary session). Use `auto` to sele
 task policy even if the global value is explicitly set. Invalid values fail configuration
 validation. The kit's `auto` is not Claude's own `auto` option.
 
-The review heuristic allows low only for a recognized, single-file source/docs chunk
-with at most 40 added + removed rows, 2,000 estimated diff tokens and four hunks, and no
-recognized risk signals. Multiple files, truncated diffs, previous-issue rechecks, headers,
-CUDA, build/config/shell changes and indicators of MPI/NCCL, memory, concurrency, control
-flow or security risk select high even for a one-line change. This is a conservative
-heuristic, not proof of simplicity: unrecognized semantic risks can still be missed.
-Use a fixed high level for particularly sensitive repositories.
+The default is low for all tasks, including verification, context, mentions and synthesis. An explicit `effort=auto` is optional, and its initial review policy is also low-first for every chunk. Keywords such as
+`if`, `for`, pointers or CUDA no longer promote an entire exploratory session to
+high effort. The default exploration cap is 20 tool calls and 30 turns; the
+reviewer should submit as soon as it has enough evidence, not exhaust the cap.
+Wall-clock time is also bounded independently of tool count: by default a chunk of
+up to 8,000 estimated diff tokens has a 300 s first-attempt limit (tool stop after
+225 s), otherwise 600 s (tool stop after 450 s); existing deadline limits may
+shorten either. A slow or stalled model cannot keep the first subprocess alive
+until the old hour-long chunk limit. Conclusion and submit-only retry caps remain
+120 s and 90 s. If essential context or a valid review is missing, the result still
+cannot approve; do not treat a timeout as evidence of complete coverage.
+These are subprocess caps, not a whole-PR latency guarantee (queueing, multiple
+chunks, optional verification and publishing add time).
+Independent candidate verification uses low effort by default; opt in to high with
+`--set quality_verify_effort=high`, or use the optional global `effort=auto` policy.
+Verification cannot discover defects omitted by the initial review; use an explicit
+high review effort (and adjust the exploration cap if needed) for particularly
+sensitive repositories. Explicit task and global effort settings still take precedence.
 
-Example extra config (or edit the corresponding keys in the workflow via `--set`):
+Example opt-in mixed-effort config (or edit the corresponding keys in the workflow via `--set`):
 
 ```json
 {
@@ -326,7 +339,7 @@ the installed CLI and the internal LiteLLM/vLLM/model honor those levels must be
 checked on the runner (see the runbook). Do not infer effective reasoning effort from
 the log alone.
 
-### Large-PR precision mode
+### Candidate verification and large-PR precision mode
 
 For a PR with at least `quality_min_changed_lines` added + removed textual lines
 (default 1,000; ignored/binary files excluded), the reviewer now shares a bounded,
@@ -336,7 +349,11 @@ intent and cross-file assumptions. Its output is explicitly untrusted context, n
 an instruction or a new review scope; the original incremental scope is unchanged.
 
 After chunk review, a **fresh, independent read-only session** verifies new finding
-candidates in batches (most severe first). It seeks counterexamples in the calling
+candidates in batches (most severe first). Below the large-PR threshold, the kit
+skips the context session and verifies only candidates that can block under the
+configured severity/confidence thresholds or allege critical/security risk. A small
+PR with no eligible high-risk candidate incurs no verification call. Both paths
+use low by default, or high when explicitly requested (including opt-in auto effort). It seeks counterexamples in the calling
 code, invariants and related changes, then classifies each candidate:
 
 | Verification | Publication policy (`enforce`) |
@@ -359,7 +376,7 @@ If the audit artifact cannot be written, the original findings are kept.
 | Key | Default | Meaning |
 |---|---:|---|
 | `quality_mode` | `shadow` | `off`: no extra stages; `shadow`: record proposed suppressions without applying them; `enforce`: apply verified suppressions |
-| `quality_min_changed_lines` | 1000 | Added + removed lines in entire textual PR |
+| `quality_min_changed_lines` | 1000 | Added + removed lines in entire textual PR to enable context analysis and all-candidate verification |
 | `quality_context_chars` | 12000 | Inventory rows/sample character budget; omitted files are counted |
 | `quality_session_s` | 300 | Total seconds per context/verification session incl. fallback |
 | `quality_explore_budget` | 12 | Read-only exploration tool calls per extra session |
@@ -368,9 +385,11 @@ If the audit artifact cannot be written, the original findings are kept.
 | `quality_batch_size` | 8 | Candidates per session; respects existing concurrency |
 
 The context session uses at most 4% of the remaining deadline and its session cap.
-The existing Korean re-ask grace may use part of the verifier reserve. No extra
-model calls on small or unchanged PRs. Rule/prompt tightening applies to all PRs
-(including `off`); `shadow` only disables filtering, not the new context analysis.
+The existing Korean re-ask grace may use part of the verifier reserve. Small PR
+verification is bounded by the remaining overall deadline and
+`quality_verify_budget_s`; unchanged PRs and small PRs without high-risk candidates
+do not trigger extra verification calls. Rule/prompt tightening applies to all PRs
+(including `off`); `shadow` only disables filtering, not the verification or context analysis.
 
 The default is shadow. For initial evaluation, keep `--set quality_mode=shadow`
 and compare with the previous version on representative PRs.
@@ -437,7 +456,7 @@ Its prose is explicitly model-reported; neither the summary nor its failure
 can change the verdict, issue counts, coverage or commit gate. The detailed
 ledger and existing line comments remain authoritative.
 
-The summary uses `summary_effort` (low under the default auto policy).
+The summary uses `summary_effort` (low by default).
 `final_summary_timeout_s` (default 90, range 0–300) limits the additional
 session; 0 disables it. It runs only after review, within the remaining review
 deadline (with a short publication margin), without taking time from primary

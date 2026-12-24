@@ -90,8 +90,15 @@ def _index(output, batch):
     return out
 
 
-def _disposition(candidate, decision, evidence, cfg):
+def high_risk(candidate, cfg):
+    """Candidates that can block or allege critical/security risk."""
     f = candidate["finding"]
+    return ((f["severity"] in cfg["block_severities"]
+             and f["confidence"] >= cfg["block_confidence"])
+            or f["severity"] == "critical" or f["category"] == "security")
+
+
+def _disposition(candidate, decision, evidence, cfg):
     if not decision:
         return "keep_unverified"
     level = decision["level"]
@@ -100,10 +107,9 @@ def _disposition(candidate, decision, evidence, cfg):
     if level == "refuted":
         return "suppress_refuted" if evidence.valid(decision["evidence"]) else "keep_unverified"
     if level == "speculative":
-        blocking = f["severity"] in cfg["block_severities"] and f["confidence"] >= cfg["block_confidence"]
         # No silent waiver of a potentially blocking allegation or security/critical risk
         # just because a second model could not prove it within a bounded session.
-        if blocking or f["severity"] == "critical" or f["category"] == "security":
+        if high_risk(candidate, cfg):
             return "keep_high_risk"
         return "suppress_speculative"
     return "keep_supported"
@@ -134,8 +140,10 @@ def apply_decisions(results, all_candidates, decisions, evidence, cfg):
     return out, records
 
 
-def verify(results, chunks, scope, shared, rules_by_chunk, cfg, paths, env, head, deadline):
-    all_candidates = candidates(results, chunks, scope["changed"], cfg, scope["previous"])
+def verify(results, chunks, scope, shared, rules_by_chunk, cfg, paths, env, head, deadline,
+           all_candidates=None):
+    if all_candidates is None:
+        all_candidates = candidates(results, chunks, scope["changed"], cfg, scope["previous"])
     selected = all_candidates[:cfg["quality_max_candidates"]]
     size = cfg["quality_batch_size"]
     batches = [selected[n:n+size] for n in range(0, len(selected), size)]

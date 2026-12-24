@@ -17,7 +17,7 @@ from review.quality_audit import emit
 from tests.test_integration_quality import audit_rows
 from review.quality_session import normalize_context, normalize_verification
 from review.quality_evidence import HeadEvidence, changed_excerpt
-from review.quality_verify import _index, apply_decisions, candidates
+from review.quality_verify import _index, apply_decisions, candidates, high_risk
 
 
 def finding(sev="minor", line=1, **kwargs):
@@ -81,6 +81,17 @@ class QualityTest(unittest.TestCase):
         shadow, log = apply_decisions(rs, cs, ds, self.ev, dict(self.cfg, quality_mode="shadow"))
         self.assertEqual(shadow, rs)
         self.assertEqual(sum(d["suppressed"] for d in log), 0)
+
+    def test_small_pr_high_risk_selection_matches_blocking_rule(self):
+        for f, expected in ((finding("major", confidence=79), False),
+                            (finding("major", confidence=80), True),
+                            (finding("critical", confidence=50), True),
+                            (finding("minor", category="security", confidence=50), True),
+                            (finding("minor", confidence=100), False)):
+            with self.subTest(finding=f):
+                self.assertEqual(high_risk({"finding": f}, self.cfg), expected)
+        custom = dict(self.cfg, block_severities=["minor"], block_confidence=90)
+        self.assertTrue(high_risk({"finding": finding("minor")}, custom))
 
     def test_forged_missing_duplicate_and_security_stay(self):
         rs = [result([finding("major"), finding("minor", 2, category="security"), finding("minor", 3)])]

@@ -90,6 +90,8 @@ class IntegrationTest(IntegrationBase):
         with open(self.summary, encoding="utf-8") as f:
             self.assertIn("| chunk |", f.read())
         # C2 edits src/k.cu (the fix) and adds docs/n.md; scenario "resolved"
+        before = len(self.fake_calls())
+        self.assertTrue(any("pr-verify" in c["argv"] for c in self.fake_calls()))
         C2 = self.add_commit({"src/k.cu": FIXED, "docs/n.md": "x\n"})
         self.gh.head = C2
         self.assertEqual(self.run_main("resolved", "--repo", self.R, "--pr", "1"), 0)
@@ -102,7 +104,7 @@ class IntegrationTest(IntegrationBase):
         self.assertEqual(self.gh.dismissed, [1])
         order = [r["method"] for r in self.gh.requests if r["method"] in ("POST", "PUT")]
         self.assertEqual(order, ["POST", "POST", "PUT"])  # new review posted before dismissal
-        stdins = "\n".join(c["stdin"] for c in self.fake_calls()[1:])
+        stdins = "\n".join(c["stdin"] for c in self.fake_calls()[before:])
         self.assertIn("증분 리뷰", stdins)
         self.assertIn('"%s"' % fid, stdins)
         self.assertNotIn(LINE_ONLY_IN_C1, stdins)  # first-commit diff not re-sent

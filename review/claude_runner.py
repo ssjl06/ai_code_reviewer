@@ -127,6 +127,22 @@ def chunk_limit(cfg: dict, n_chunks: int) -> int:
     return max(MIN_CHUNK_S, min(cfg["chunk_timeout_s"], share))
 
 
+def review_attempt_limit(cfg: dict, chunk: dict, limit: int) -> int:
+    """Cap the first review subprocess, regardless of tool or turn count.
+
+    Unlike the guard's soft stop this bounds even a model stuck thinking without
+    making a tool call. Both caps are optional; never extend the existing limit.
+    """
+    caps = [limit]
+    if cfg.get("review_attempt_timeout_s", 0):
+        caps.append(cfg["review_attempt_timeout_s"])
+    threshold = cfg.get("review_small_max_tokens", 0)
+    if (threshold and chunk["est_tokens"] <= threshold
+            and cfg.get("review_small_attempt_timeout_s", 0)):
+        caps.append(cfg["review_small_attempt_timeout_s"])
+    return min(caps)
+
+
 def _cause(st, stats, state=None):
     """Why an attempt ended without output (pass `state` to detect a guard stop)."""
     res = stats.get("result") or {}
@@ -220,9 +236,9 @@ def _attempt(chunk, total, paths, cmd, text, limit, env, kind: SessionKind = REV
     log, info = StreamLogger("%s%d" % (kind.label, idx + 1), out=sys.stdout,
                              repo_root=paths["repo"]), {}
     of = "%d/%d" % (idx + 1, total) if total else "%d" % (idx + 1)  # no ratio when unknown
-    log.start("chunk %s  files=%d  diff=%.1fk tok  effort=%s"
+    log.start("chunk %s  files=%d  diff=%.1fk tok  effort=%s  timeout=%.0fs"
               % (of, len(chunk["files"]), chunk["est_tokens"] / 1000.0,
-                 env.get(ENV_KEY, "default")))
+                 env.get(ENV_KEY, "default"), limit))
     tee = os.path.join(_session_dir(chunk, paths, kind), "stream.jsonl")
     st = run_process(cmd, env, paths["repo"], text, limit, log, tee, info)
     out = kind.extract(log.stats()["result"])
@@ -366,8 +382,9 @@ def run_all(chunks, prompts, cfg, paths, base_env, deadline) -> List[dict]:
             return _report(_result(chunk["index"], "incomplete", None, _empty_stats(), None,
                                    "deadline"))
         try:
+            attempt_limit = review_attempt_limit(cfg, chunk, limit)
             return _report(run_chunk(chunk, prompt, len(chunks), cfg, paths, base_env,
-                                     min(limit, left), deadline))
+                                     min(attempt_limit, left), deadline))
         except Exception as e:  # one broken chunk must not discard the others
             return _report(_result(chunk["index"], "failed", None, _empty_stats(), None,
                                    "%s: %s" % (type(e).__name__, e)))

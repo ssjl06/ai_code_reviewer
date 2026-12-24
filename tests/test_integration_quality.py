@@ -66,10 +66,65 @@ class QualityIntegrationTest(IntegrationBase):
         self.assertTrue(any(k == "pr-verify" for k, _ in agents))
         for k, c in agents:
             self.assertNotIn("AI_REVIEW_BOT_PAT", c["env_keys"])
-            self.assertEqual(c["effort"], "high")
+            self.assertEqual(c["effort"], "low")
             if k == "pr-reviewer":
                 self.assertIn("PR 전체 변경 맥락", c["stdin"])
         self.assertEqual(len({c["config_dir"] for k, c in agents}), len(agents))
+
+    def test_small_pr_verifies_only_high_risk_candidates(self):
+        self._prepare(bug=True)
+        audit = self._run("quality", "enforce", "--set", "quality_min_changed_lines=1000")
+        self.assertEqual(audit["verification_scope"], "high_risk")
+        self.assertIsNone(audit["context_analysis"])
+        self.assertEqual(len(audit["decisions"]), 2)
+        self.assertEqual(audit["suppressed"], 1)
+        posted = self.gh.posted[-1]
+        self.assertEqual(posted["event"], "REQUEST_CHANGES")
+        self.assertEqual({c["path"] for c in posted["comments"]}, {"src/u.cu", "src/bug.cu"})
+        agents = [(c["argv"][c["argv"].index("--agent") + 1], c["effort"])
+                  for c in self.fake_calls()]
+        self.assertEqual(set(agents), {("pr-reviewer", "low"), ("pr-verify", "low")})
+
+    def test_small_clean_pr_runs_only_primary_review(self):
+        self._prepare()
+        audit = self._run("silent", "shadow", "--set", "quality_min_changed_lines=1000")
+        self.assertFalse(audit["enabled"])
+        self.assertEqual(self.gh.posted[-1]["event"], "APPROVE")
+        self.assertTrue(all("pr-reviewer" in c["argv"] and c["effort"] == "low"
+                            for c in self.fake_calls()))
+
+    def test_small_pr_quality_off_bypasses_verifier(self):
+        self._prepare()
+        audit = self._run("quality", "off", "--set", "quality_min_changed_lines=1000")
+        self.assertFalse(audit["enabled"])
+        self.assertEqual(self.gh.posted[-1]["event"], "REQUEST_CHANGES")
+        self.assertTrue(all("pr-reviewer" in c["argv"] for c in self.fake_calls()))
+
+    def test_small_pr_shadow_does_not_suppress(self):
+        self._prepare()
+        audit = self._run("quality", "shadow", "--set", "quality_min_changed_lines=1000")
+        self.assertEqual(audit["verification_scope"], "high_risk")
+        self.assertEqual(audit["would_suppress"], 1)
+        self.assertEqual(audit["suppressed"], 0)
+        self.assertEqual(self.gh.posted[-1]["event"], "REQUEST_CHANGES")
+
+    def test_small_pr_no_verification_budget_keeps_blocker(self):
+        self._prepare()
+        audit = self._run("quality", "enforce", "--set", "quality_min_changed_lines=1000",
+                          "--set", "quality_verify_budget_s=0")
+        self.assertEqual(audit["verification_scope"], "high_risk")
+        self.assertEqual(len(audit["decisions"]), 1)
+        self.assertEqual(audit["decisions"][0]["disposition"], "keep_unverified")
+        self.assertEqual(self.gh.posted[-1]["event"], "REQUEST_CHANGES")
+        self.assertTrue(all("pr-reviewer" in c["argv"] for c in self.fake_calls()))
+
+    def test_opt_in_auto_selects_high_only_for_quality_stages(self):
+        self._prepare()
+        self._run("quality", "enforce", "--set", "effort=auto")
+        agents = {(c["argv"][c["argv"].index("--agent") + 1], c["effort"])
+                  for c in self.fake_calls()}
+        self.assertEqual(agents, {("pr-reviewer", "low"), ("pr-context", "high"),
+                                  ("pr-verify", "high")})
 
     def test_stage_specific_effort_reaches_quality_processes(self):
         self._prepare(bug=True)

@@ -114,7 +114,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(len(self.calls()), 1)
         self.assertTrue(os.path.isdir(os.path.join(self.paths["work"], "chunk-1", "state")))
 
-    def test_effort_concurrent_chunks(self):
+    def test_effort_concurrent_chunks_start_low(self):
         cfg = dict(self.cfg("blocking"), concurrency=2)
         small = dict(self.chunk, files=["a.py"],
                      diff="diff --git a/a.py b/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n")
@@ -125,9 +125,9 @@ class RunnerTest(unittest.TestCase):
                          time.monotonic() + 120)
         self.assertTrue(all(r["status"] == "ok" for r in rs))
         self.assertEqual({c["stdin"]: c["effort"] for c in self.calls()},
-                         {"small": "low", "risky": "high"})
+                         {"small": "low", "risky": "low"})
         self.assertIn("effort=low", log.getvalue())
-        self.assertIn("effort=high", log.getvalue())
+        self.assertNotIn("effort=high", log.getvalue())
         self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", self.env)
 
     def test_effort_resume_keeps_primary_unless_overridden(self):
@@ -227,7 +227,7 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(r["output"]["findings"][0]["title"], "범위를 벗어난 읽기")
                 self.assertEqual([c["stdin"] for c in self.calls()[1:]],
                                  [FALLBACK_PROMPT, KOREAN_PROMPT])
-                self.assertEqual([c["effort"] for c in self.calls()], ["high", "low", "low"])
+                self.assertEqual([c["effort"] for c in self.calls()], ["low", "low", "low"])
 
     def test_budget_stop_fallback_fails(self):
         r = self.run_scn("budget_stop", "broken", timeout_s=LONG)
@@ -282,10 +282,17 @@ class RunnerTest(unittest.TestCase):
 
     def test_run_all_uses_chunk_limit_capped_by_time_left(self):
         cfg = load_config()
-        for left, want in ((100000, 1650), (100, 100), (61, 61)):
-            with self.subTest(left=left), mock.patch("review.claude_runner.run_chunk") as rc:
+        uncapped = dict(cfg, review_attempt_timeout_s=0, review_small_attempt_timeout_s=0)
+        for config, tokens, left, want in ((cfg, 100, 100000, 300),
+                                           (cfg, 9000, 100000, 600),
+                                           (uncapped, 100, 100000, 1650),
+                                           (cfg, 100, 100, 100),
+                                           (cfg, 100, 61, 61)):
+            with self.subTest(tokens=tokens, left=left, want=want), \
+                    mock.patch("review.claude_runner.run_chunk") as rc:
                 rc.return_value = {"index": 0, "status": "ok"}
-                run_all([self.chunk] * 23, ["p"] * 23, cfg, self.paths, self.env,
+                chunk = dict(self.chunk, est_tokens=tokens)
+                run_all([chunk] * 23, ["p"] * 23, config, self.paths, self.env,
                         time.monotonic() + left)
                 self.assertAlmostEqual(rc.call_args_list[0].args[6], want, delta=2)
 
@@ -362,7 +369,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(r["error"], "no structured output → no structured output")
         self.assertEqual([c["stdin"] for c in self.calls()],
                          ["PROMPT", FALLBACK_PROMPT, SUBMIT_PROMPT])  # asked once more, not twice
-        self.assertEqual([c["effort"] for c in self.calls()], ["high", "low", "low"])
+        self.assertEqual([c["effort"] for c in self.calls()], ["low", "low", "low"])
 
     def test_prose_resume_is_asked_once_more_for_the_tool_call(self):
         r = self.run_scn("broken", "prose_then_submit")
@@ -379,7 +386,7 @@ class RunnerTest(unittest.TestCase):
         r = self.run_scn("broken", "max_then_submit")
         self.assertEqual(r["status"], "ok")
         self.assertEqual([c["stdin"] for c in self.calls()], ["PROMPT", FALLBACK_PROMPT, SUBMIT_PROMPT])
-        self.assertEqual([c["effort"] for c in self.calls()], ["high", "low", "low"])
+        self.assertEqual([c["effort"] for c in self.calls()], ["low", "low", "low"])
         self.assertEqual([c["argv"][c["argv"].index("--max-turns") + 1]
                           for c in self.calls()[1:]], ["2", "2"])
 

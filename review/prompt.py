@@ -213,7 +213,7 @@ def build_prompt(chunk: Dict[str, Any], ctx: Dict[str, Any]) -> str:
     diff = chunk["diff"] if chunk["diff"].endswith("\n") else chunk["diff"] + "\n"
     lines += [
         "",
-        "탐색 도구 호출은 최대 %d회까지만 허용된다. 그 안에 끝내라." % ctx["explore_budget"],
+        "탐색 도구 호출은 최대 %d회까지만 허용된다(목표 횟수가 아니다). diff만으로 판단할 수 있으면 도구 없이 제출하라." % ctx["explore_budget"],
         SUBMIT_RULE,
         DIFF_REVIEWED_RULE,
         "",
