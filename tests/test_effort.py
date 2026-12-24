@@ -1,8 +1,8 @@
-"""Effort policy is deterministic: low-first discovery, high for verification."""
+"""Default and legacy auto effort are low for every task."""
 import unittest
 
 from review.config import load_config
-from review.effort import (CONCRETE_LEVELS, ENV_KEY, LEVELS, TASK_KEYS, select_effort, simple_mention,
+from review.effort import (CONCRETE_LEVELS, ENV_KEY, LEVELS, TASK_KEYS, select_effort,
                            with_effort)
 
 CFG = load_config(overrides={"effort": "auto"})
@@ -55,13 +55,16 @@ class EffortTest(unittest.TestCase):
                 self.assertEqual(select_effort(CFG, "review_effort", item), "low")
 
     def test_auto_phase_defaults(self):
-        for key, level in (("quality_context_effort", "high"), ("quality_verify_effort", "high"),
-                           ("mention_effort", "high"), ("summary_effort", "low"), ("submit_effort", "low")):
-            self.assertEqual(select_effort(CFG, key, {}), level)
-        self.assertEqual(select_effort(CFG, "mention_effort", {"simple_mention": True}), "low")
-        for level in ("low", "high", "default"):
-            self.assertEqual(select_effort(CFG, "conclusion_effort", {}, parent=level), "low")
-            self.assertEqual(select_effort(dict(CFG, conclusion_effort="inherit"), "conclusion_effort", {}, parent=level), level)
+        for key in TASK_KEYS:
+            for item in ({}, chunk("src/a.cu"), {"simple_mention": True}):
+                for parent in ("low", "high", "default"):
+                    with self.subTest(task=key, item=item, parent=parent):
+                        self.assertEqual(select_effort(CFG, key, item, parent=parent), "low")
+                        self.assertEqual(select_effort(dict(CFG, **{key: "auto"}), key,
+                                                       item, parent=parent), "low")
+        for parent in ("low", "high", "default"):
+            self.assertEqual(select_effort(dict(CFG, conclusion_effort="inherit"),
+                                           "conclusion_effort", {}, parent=parent), parent)
 
     def test_explicit_stage_overrides_global_effort(self):
         cfg = load_config(overrides={"effort": "low", "review_effort": "high",
@@ -76,18 +79,6 @@ class EffortTest(unittest.TestCase):
                                      "conclusion_effort": "low"})
         self.assertEqual(select_effort(cfg, "review_effort", chunk()), "low")
         self.assertEqual(select_effort(cfg, "conclusion_effort", {}, parent="high"), "low")
-
-    def test_auto_mention_is_narrow_allowlist(self):
-        base = {"kind": "general", "command": None, "ids": []}
-        for body in ("@ai-bot 고마워!", "@AI-BOT 감사합니다.", "@ai-bot thanks"):
-            self.assertTrue(simple_mention(dict(base, body=body), "ai-bot", []))
-        for m in (dict(base, body="@ai-bot 이거 왜 문제야?"),
-                  dict(base, body="@ai-bot 고마워. 철회해"),
-                  dict(base, body="@ai-bot 고마워", kind="inline-reply"),
-                  dict(base, body="@ai-bot 고마워", command="withdraw"),
-                  dict(base, body="@ai-bot 고마워", ids=["old"])):
-            self.assertFalse(simple_mention(m, "ai-bot", []))
-        self.assertFalse(simple_mention(dict(base, body="@ai-bot 고마워"), "ai-bot", ["issue"]))
 
     def test_config_validation(self):
         for key in ("effort",) + TASK_KEYS:
@@ -120,10 +111,13 @@ class EffortTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "effort_supported_levels"):
                 load_config(overrides={"effort_supported_levels": invalid})
 
-    def test_auto_requires_every_possible_level_before_review(self):
-        for only, task in ((["low"], "quality_context_effort"), (["high"], "review_effort"),
-                           ([], "review_effort")):
-            with self.subTest(only=only), self.assertRaisesRegex(ValueError, task + "=auto"):
+    def test_auto_requires_only_low_before_review(self):
+        cfg = load_config(overrides={"effort": "auto", "effort_supported_levels": ["low"],
+                                     "conclusion_effort": "auto", "submit_effort": "auto"})
+        for task in TASK_KEYS:
+            self.assertEqual(select_effort(cfg, task, {}, parent="high"), "low")
+        for only in (["high"], []):
+            with self.subTest(only=only), self.assertRaisesRegex(ValueError, "review_effort=auto"):
                 load_config(overrides={"effort": "auto", "effort_supported_levels": only})
         # A backend may support only one concrete level if no active policy can request another.
         cfg = load_config(overrides={"effort_supported_levels": ["high"], "effort": "high",

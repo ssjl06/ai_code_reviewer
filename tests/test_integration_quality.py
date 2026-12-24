@@ -118,13 +118,13 @@ class QualityIntegrationTest(IntegrationBase):
         self.assertEqual(self.gh.posted[-1]["event"], "REQUEST_CHANGES")
         self.assertTrue(all("pr-reviewer" in c["argv"] for c in self.fake_calls()))
 
-    def test_opt_in_auto_selects_high_only_for_quality_stages(self):
+    def test_auto_selects_low_for_every_quality_stage(self):
         self._prepare()
         self._run("quality", "enforce", "--set", "effort=auto")
         agents = {(c["argv"][c["argv"].index("--agent") + 1], c["effort"])
                   for c in self.fake_calls()}
-        self.assertEqual(agents, {("pr-reviewer", "low"), ("pr-context", "high"),
-                                  ("pr-verify", "high")})
+        self.assertEqual(agents, {("pr-reviewer", "low"), ("pr-context", "low"),
+                                  ("pr-verify", "low")})
 
     def test_stage_specific_effort_reaches_quality_processes(self):
         self._prepare(bug=True)
