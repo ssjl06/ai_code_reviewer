@@ -52,7 +52,8 @@ class EffortTest(unittest.TestCase):
             self.assertEqual(select_effort(CFG, key, {}), level)
         self.assertEqual(select_effort(CFG, "mention_effort", {"simple_mention": True}), "low")
         for level in ("low", "high", "default"):
-            self.assertEqual(select_effort(CFG, "conclusion_effort", {}, parent=level), level)
+            self.assertEqual(select_effort(CFG, "conclusion_effort", {}, parent=level), "low")
+            self.assertEqual(select_effort(dict(CFG, conclusion_effort="inherit"), "conclusion_effort", {}, parent=level), level)
 
     def test_explicit_stage_overrides_global_effort(self):
         cfg = load_config(overrides={"effort": "low", "review_effort": "high",
@@ -62,7 +63,7 @@ class EffortTest(unittest.TestCase):
         self.assertEqual(select_effort(cfg, "quality_context_effort", {}), "low")
         self.assertEqual(select_effort(cfg, "quality_verify_effort", {}), "medium")
         self.assertEqual(select_effort(cfg, "summary_effort", {}), "default")
-        self.assertEqual(select_effort(cfg, "conclusion_effort", {}, parent="high"), "high")
+        self.assertEqual(select_effort(cfg, "conclusion_effort", {}, parent="high"), "low")
         cfg = load_config(overrides={"effort": "high", "review_effort": "auto",
                                      "conclusion_effort": "low"})
         self.assertEqual(select_effort(cfg, "review_effort", chunk()), "low")
@@ -103,7 +104,7 @@ class EffortTest(unittest.TestCase):
                                      "effort": "medium"})
         self.assertEqual(select_effort(cfg, "review_effort", chunk()), "medium")
         self.assertEqual(select_effort(cfg, "quality_verify_effort", {}), "medium")
-        self.assertEqual(select_effort(cfg, "conclusion_effort", {}, parent="medium"), "medium")
+        self.assertEqual(select_effort(dict(cfg, conclusion_effort="inherit"), "conclusion_effort", {}, parent="medium"), "medium")
 
     def test_supported_levels_list_validation(self):
         for invalid in ("low,high", None, 3, ["low", "low"], ["low", "auto"],
@@ -116,13 +117,15 @@ class EffortTest(unittest.TestCase):
             with self.subTest(only=only), self.assertRaisesRegex(ValueError, "review_effort=auto"):
                 load_config(overrides={"effort_supported_levels": only})
         # A backend may support only one concrete level if no active policy can request another.
-        cfg = load_config(overrides={"effort_supported_levels": ["high"], "effort": "high"})
+        cfg = load_config(overrides={"effort_supported_levels": ["high"], "effort": "high",
+                                     "conclusion_effort": "inherit", "submit_effort": "inherit"})
         self.assertEqual(select_effort(cfg, "review_effort", chunk()), "high")
         with self.assertRaisesRegex(ValueError, "summary_effort=auto"):
             load_config(overrides={"effort_supported_levels": ["high"], "effort": "high",
                                    "summary_effort": "auto"})
         # No concrete level is needed for a backend using only its own defaults.
-        cfg = load_config(overrides={"effort_supported_levels": [], "effort": "default"})
+        cfg = load_config(overrides={"effort_supported_levels": [], "effort": "default",
+                                     "conclusion_effort": "inherit", "submit_effort": "inherit"})
         self.assertEqual(select_effort(cfg, "review_effort", chunk()), "default")
         self.assertEqual(select_effort(cfg, "conclusion_effort", {}, parent="default"), "default")
 

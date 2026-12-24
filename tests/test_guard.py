@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import os
@@ -66,7 +67,9 @@ class BashTest(unittest.TestCase):
     def test_allowed(self):
         for c in ["git diff HEAD^ -- src/a.cu", "git diff --stat -U3 a..b", "git log -n 5 --format=%h -- src",
                   "git grep -n -e foo -- src", "git grep -C3 foo", "git diff --cached", "git log -3 --oneline",
-                  "git show abc123:src/a.cu", "git grep -n launch_kernel", "git blame -L 1,20 a.py"]:
+                  "git show abc123:src/a.cu", "git grep -n launch_kernel", "git blame -L 1,20 a.py",
+                  "git show HEAD~1:src/a.cu", "git log HEAD~1", "git diff HEAD~2..HEAD",
+                  "git diff origin/main...HEAD~1", "git show HEAD~2^1:src/a.cu"]:
             self.assertIsNone(check_bash(c), c)
 
     def test_denied(self):
@@ -78,7 +81,9 @@ class BashTest(unittest.TestCase):
                   "git log 'unterminated", "", "git",
                   "git grep -nO'touch /tmp/x' hello", "git grep --open-files-in='touch /tmp/x' hello",
                   "git grep --open=x hello", "git diff --ext=x", "git log --out=/tmp/x",
-                  "git log --{output=/tmp/x,oneline}", "git log *", "git log HEAD~1",
+                  "git log --{output=/tmp/x,oneline}", "git log *", "git log ~root", "git show HEAD~1:../x",
+                  "git show HEAD~x", "git show HEAD~1:~root", "git log --format=~",
+                  "git show HEAD~1; git push",
                   "git diff /etc/hostname /dev/null", "git diff ~/.ssh/id_rsa /dev/null",
                   "git blame --contents /etc/hostname a.txt", "git blame -S /etc/hostname a",
                   "git blame --ignore-revs-file=/etc/hostname a", "git grep -f /etc/hostname",
@@ -91,14 +96,14 @@ class BudgetTest(TmpCase):
     def test_budget_exhaustion(self):
         reasons = [check_budget("s1", self.state, 2) for _ in range(3)]
         self.assertEqual(reasons[:2], [None, None])
-        self.assertEqual(reasons[2], BUDGET_REASON)
+        self.assertEqual(reasons[2], STOP_REASON)
         self.assertIsNone(check_budget("s2", self.state, 2))
 
-    def test_second_overrun_stops(self):
+    def test_every_overrun_denies_without_ending_session(self):
         stop = os.path.join(self.state, STOP_FILE)
         reasons = [check_budget("s1", self.state, 1) for _ in range(2)]
-        self.assertEqual(reasons, [None, BUDGET_REASON])
-        self.assertFalse(os.path.exists(stop))
+        self.assertEqual(reasons, [None, STOP_REASON])
+        self.assertTrue(os.path.exists(stop))
         self.assertEqual([check_budget("s1", self.state, 1) for _ in range(2)],
                          [STOP_REASON, STOP_REASON])
         self.assertTrue(os.path.exists(stop))
@@ -117,7 +122,7 @@ class DecideTest(TmpCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "budget-s.json")))
         call["tool_input"]["file_path"] = "src/ledger.py"
         self.assertIsNone(decide(call, env))
-        self.assertEqual(decide(call, env), BUDGET_REASON)
+        self.assertEqual(decide(call, env), STOP_REASON)
 
     def test_missing_search_scope_before_budget(self):
         for tool in ("Grep", "Glob"):
@@ -146,6 +151,24 @@ class DecideTest(TmpCase):
         self.assertIn("success", hook("PostToolUse", tool_use_id="success")["additionalContext"])
         self.assertFalse(os.path.exists(os.path.join(self.state, "budget-s.json")))
 
+    def test_last_allowed_call_warns_without_overrun(self):
+        env = self.env(budget=1)
+        ev = {"session_id": "s", "tool_name": "Read", "tool_use_id": "last",
+              "tool_input": {"file_path": "src/a.c"}}
+        self.assertIsNone(decide(ev, env))
+        p = dict(ev, hook_event_name="PostToolUse")
+        self.assertIn(BUDGET_REASON, guard._feedback(p, env)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(decide(ev, env), STOP_REASON)
+
+    def test_bad_revision_gets_pinned_reference_hint(self):
+        env = dict(self.env(), AI_REVIEW_REVISION_HINT="git diff abc123...def456 -- file")
+        ev = {"session_id": "s", "tool_name": "Bash", "tool_use_id": "failed",
+              "tool_input": {"command": "git diff main...HEAD"},
+              "hook_event_name": "PostToolUseFailure", "error": "fatal: bad revision 'main...HEAD'"}
+        feedback = guard._feedback(ev, env)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("git diff abc123...def456", feedback)
+        self.assertIn("failed", feedback)
+
     def test_structured_output_not_counted(self):
         self.assertIsNone(decide({"session_id": "s", "tool_name": "StructuredOutput",
                                   "tool_input": {}}, self.env(budget=0)))
@@ -160,7 +183,7 @@ class DecideTest(TmpCase):
         env = self.env(budget=1)
         grep = {"session_id": "s", "tool_name": "Grep", "tool_input": {"pattern": "x", "path": "src"}}
         self.assertIsNone(decide(grep, env))
-        self.assertEqual(decide(grep, env), BUDGET_REASON)
+        self.assertEqual(decide(grep, env), STOP_REASON)
         glob = {"session_id": "g", "tool_name": "Glob", "tool_input": {"pattern": "/etc/*"}}
         self.assertIsNotNone(decide(glob, env))
         bash = {"session_id": "b", "tool_name": "Bash", "tool_input": {"command": "git log -1"}}
@@ -230,6 +253,7 @@ class DenyLimitTest(TmpCase):
         self.assertIsNone(decide(ok, env))
         self.assertFalse(self.marker())
         self.assertEqual(decide(self.CAT, env), DENY_STOP_REASON)
+        self.assertEqual(decide(ok, env), DENY_STOP_REASON)
         self.assertIsNone(decide(answer, env))
 
     def test_denials_do_not_charge_the_budget(self):
@@ -239,7 +263,7 @@ class DenyLimitTest(TmpCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "budget-s.json")))
         ok = {"session_id": "s", "tool_name": "Read", "tool_input": {"file_path": "src/a.c"}}
         self.assertEqual([decide(ok, env) for _ in range(3)], [None] * 3)
-        self.assertEqual(decide(ok, env), BUDGET_REASON)
+        self.assertEqual(decide(ok, env), STOP_REASON)
 
     def test_counter_file_stays_small(self):
         env = self.env()
@@ -252,8 +276,8 @@ class DenyLimitTest(TmpCase):
         p = subprocess.run([sys.executable, "-I", GUARD], input=json.dumps(self.CAT),
                            capture_output=True, text=True, env=env)
         out = json.loads(p.stdout)
-        self.assertIs(out["continue"], False)
-        self.assertEqual(out["stopReason"], DENY_STOP_REASON)
+        self.assertNotIn("continue", out)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecisionReason"], guard.DENY_REASON)
         with open(os.path.join(self.state, "guard-audit.jsonl")) as f:
             self.assertEqual(json.loads(f.readline())["decision"], "stop")
 
@@ -336,7 +360,7 @@ class TimeStopTest(TmpCase):
 
     def test_main_stops_session_and_audits(self):
         d = json.loads(run_guard_subprocess(self.READ, self.at("1")))
-        self.assertEqual((d["continue"], d["stopReason"]), (False, TIME_STOP_REASON))
+        self.assertNotIn("continue", d)
         self.assertEqual(d["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIn("탐색 시간 소진", d["hookSpecificOutput"]["permissionDecisionReason"])
         with open(os.path.join(self.state, "guard-audit.jsonl")) as f:
@@ -363,20 +387,28 @@ class MainTest(TmpCase):
         self.assertEqual(rec["decision"], "deny")
         self.assertEqual(rec["tool"], "Bash")
 
-    def test_main_first_overrun_denies_second_stops(self):
+    def test_parallel_batch_preserves_answer_opportunity(self):
         ev = {"session_id": "s", "tool_name": "Read",
               "tool_input": {"file_path": os.path.join(self.root, "src/a.cu")}}
-        outs = [run_guard_subprocess(ev, self.env(budget=1)) for _ in range(3)]
-        self.assertEqual(outs[0], "")
-        first, second = json.loads(outs[1]), json.loads(outs[2])
-        self.assertNotIn("continue", first)
-        self.assertEqual(first["hookSpecificOutput"]["permissionDecisionReason"], BUDGET_REASON)
-        self.assertEqual((second["continue"], second["stopReason"]), (False, STOP_REASON))
-        d = second["hookSpecificOutput"]
-        self.assertEqual((d["permissionDecision"], d["permissionDecisionReason"]),
-                         ("deny", BUDGET_REASON))
-        with open(os.path.join(self.state, "guard-audit.jsonl")) as f:
-            self.assertEqual([json.loads(x)["decision"] for x in f], ["allow", "deny", "stop"])
+        env = self.env(budget=2)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outs = list(pool.map(lambda _: run_guard_subprocess(ev, env), range(8)))
+        self.assertEqual(outs.count(""), 2)
+        for raw in filter(None, outs):
+            d = json.loads(raw)
+            self.assertNotIn("continue", d)
+            self.assertEqual(d["hookSpecificOutput"]["permissionDecisionReason"], BUDGET_REASON)
+        # Even a different tool and bad path cannot reopen exploration or abort.
+        self.assertEqual(decide(_bash("git log -1"), env), STOP_REASON)
+        self.assertEqual(decide({"session_id": "s", "tool_name": "Read",
+                                 "tool_input": {"file_path": "/etc/hosts"}}, env), STOP_REASON)
+        answer = {"session_id": "s", "tool_name": "StructuredOutput", "tool_input": {}}
+        self.assertEqual(run_guard_subprocess(answer, env), "")
+        # Last successful tool gets a closure hint, including if no overrun was attempted.
+        ev.update(hook_event_name="PostToolUse", tool_use_id="last")
+        feedback = json.loads(run_guard_subprocess(ev, env))["hookSpecificOutput"]
+        self.assertIn(BUDGET_REASON, feedback["additionalContext"])
+        self.assertIsNone(decide(dict(ev, session_id="other"), env))
 
     def test_main_allow_prints_nothing(self):
         out = run_guard_subprocess({"session_id": "s", "tool_name": "Read", "tool_input": {

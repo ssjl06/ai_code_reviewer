@@ -36,6 +36,21 @@ def diff_text(repo: str, base: str, head: str, merge_base: bool) -> str:
                base + sep + head, timeout=120)
 
 
+def revision_hint(repo: str, base: str, head: str) -> str:
+    """Use actual local commit IDs, not branch names or an assumed checkout HEAD."""
+    a, b = (git(repo, "rev-parse", "--verify", ref + "^{commit}").strip()
+            for ref in (base, head))
+    left = git(repo, "merge-base", a, b).strip()
+    if not all(re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", s) for s in (a, b, left)):
+        raise GitError("invalid pinned review revision")
+    return ("검토 리비전(확인된 로컬 commit SHA): base=%s, head=%s, merge-base=%s. "
+            "로컬 base 브랜치나 remote-tracking 브랜치가 있다고 가정하지 마라. "
+            "추가 확인이 꼭 필요한 경우에만 전체 diff는 `git diff %s...%s -- 파일경로`, "
+            "변경 전 파일은 `git show %s:파일경로`, 변경 후 파일은 `git show %s:파일경로`를 사용하라. "
+            "파일경로는 실제 경로로 바꾸고, 이미 주어진 diff를 반복 조회하지 마라."
+            % (a, b, left, a, b, left, b))
+
+
 def read_blobs(repo: str, rev: str, paths: List[str]) -> Dict[str, List[str]]:
     """Read file contents at `rev` via one `git cat-file --batch`; missing paths are omitted."""
     paths = [p for p in paths if "\n" not in p]

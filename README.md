@@ -17,7 +17,7 @@ and are written in Korean.
 - **Bounded cost.** The diff is split into chunks, with up to 3 `claude` sessions in parallel.
   Each session has a 60-turn limit and a tool budget, and the chunks must finish within
   300 minutes, Korean re-asks within 5 more (job limit 360 minutes). A chunk gets
-  `min(60 min, deadline / rounds - 10 min)` plus up to 10 minutes for a conclusion, where a round
+  `min(60 min, deadline / rounds - 10 min)` plus a bounded conclusion (default at most 120 s + 90 s), where a round
   is one batch of 3 chunks, and exploring stops 5 minutes (at most a quarter of the limit) before
   that limit. A 2,000-line PR gets the full 60 minutes per chunk. A 20,000-line PR gets less: 23
   chunks get about 27 minutes each, and 40 chunks about 11 minutes with about 8.5 of them to
@@ -234,11 +234,13 @@ All keys are in `config/defaults.json`. Unknown keys are rejected. Override them
 | `recheck_max_chars` | 8000 | characters of recheck context per chunk, on top of its diff: the lines around each open issue shown again on every new head. The first issue of a chunk is always shown, with less context if needed; a later one that does not fit is rechecked on the next run |
 | `concurrency` | 3 | parallel `claude` sessions |
 | `max_turns` | 60 | turns per session; raised (with a warning) to at least `explore_budget + 4` |
-| `explore_budget` | 50 | Read/Grep/Glob/Bash calls per session; the first call over it is denied, the next one stops the session and the runner asks for the conclusion |
-| `deny_repeat_limit` | 3 | denials of the identical call (same tool and input; Bash whitespace ignored) per session; the 3rd stops the session like the second budget overrun, and the runner asks for the conclusion. Env `AI_REVIEW_DENY_REPEAT_LIMIT` |
-| `deny_total_limit` | 20 | rule denials of any kind per session; the 21st stops the session the same way. A denied call never uses the explore budget, and its message says so and names the allowed tool to use instead (Read, Glob, Grep, read-only git), so different honest mistakes do not end the exploration (each denied call still costs a turn). Each chunk's Actions log line lists what was denied, e.g. `[c2] 거부된 호출 7건: make×3 cat×2 Read(저장소 밖)×2`. The old `deny_limit` key is ignored with a warning. Env `AI_REVIEW_DENY_TOTAL_LIMIT` |
+| `explore_budget` | 50 | Read/Grep/Glob/Bash calls per session; all calls past the limit are denied without aborting the session; the last permitted tool result tells the model to submit StructuredOutput |
+| `deny_repeat_limit` | 3 | denials of the identical call (same tool and input; Bash whitespace ignored) per session; the 3rd closes exploration for that session but leaves StructuredOutput available. Env `AI_REVIEW_DENY_REPEAT_LIMIT` |
+| `deny_total_limit` | 20 | rule denials of any kind per session; the 21st closes exploration the same way. A denied call never uses the explore budget, and its message says so and names the allowed tool to use instead (Read, Glob, Grep, read-only git), so different honest mistakes do not end the exploration (each denied call still costs a turn). Each chunk's Actions log line lists what was denied, e.g. `[c2] 거부된 호출 7건: make×3 cat×2 Read(저장소 밖)×2`. The old `deny_limit` key is ignored with a warning. Env `AI_REVIEW_DENY_TOTAL_LIMIT` |
 | `llm_timeout_ms` / `bash_timeout_ms` | 600000 / 60000 | per request / per git command |
-| `chunk_timeout_s` / `fallback_timeout_s` | 3600 / 600 | ceiling per chunk / Korean re-ask, and the conclusion's share. A chunk's limit is `min(chunk_timeout_s, deadline_s / rounds - fallback_timeout_s)`, at least 300 s, where rounds is chunks / `concurrency` rounded up. The first attempt and the conclusion share one absolute end, limit + `fallback_timeout_s` after the chunk starts and never past the deadline: the conclusion gets what remains of it. Exploring stops `min(5 min, limit / 4)` before that limit, so never at the start (at 225 s of a 300 s limit): the guard ends the session and the runner asks for the conclusion |
+| `chunk_timeout_s` / `fallback_timeout_s` | 3600 / 600 | ceiling per chunk / Korean re-ask, and the conclusion's share. A chunk's limit is `min(chunk_timeout_s, deadline_s / rounds - fallback_timeout_s)`, at least 300 s, where rounds is chunks / `concurrency` rounded up. The first attempt and the conclusion share one absolute end, limit + `fallback_timeout_s` after the chunk starts and never past the deadline: the conclusion also has a separate total cap of fallback_timeout_s from the end of exploration; unused exploration time is not carried over. Exploring stops `min(5 min, limit / 4)` before that limit, so never at the start (at 225 s of a 300 s limit): the guard denies further exploration, leaving the same session able to answer |
+| `conclusion_max_turns` / `submit_max_turns` | 2 / 2 | turn caps for the first conclusion-only resume and the final submit-only retry; both have no exploration tools |
+| `conclusion_timeout_s` / `submit_timeout_s` | 120 / 90 | per-resume wall-clock caps, further bounded by fallback_timeout_s and the absolute deadline; a share is reserved for the last retry |
 | `deadline_s` | 18000 | whole run (300 min; the job's `timeout-minutes` is 360, leaving 60 min for checkout and posting). The per-chunk limit comes from it: up to 3 chunks get 60 min, 23 chunks (8 rounds) about 27 min, and 40 chunks (14 rounds), when files pack badly, about 11 min with about 8.5 min of exploring. A chunk is not started with under 60 s left: it ends `incomplete` with `deadline` and the next run reviews it. Korean re-asks run after every chunk has finished, `concurrency` at a time, each limited by `fallback_timeout_s` and by 5 min past the deadline, which leaves 15 min of the job for checkout and posting. Raise both together |
 | `block_severities`, `block_confidence` | critical, major; 80 | what blocks |
 | `min_confidence` | 50 | findings below this are dropped |
@@ -267,8 +269,8 @@ to classify a task.
 | `quality_verify_effort` | `inherit` | `high` for independent finding verification |
 | `mention_effort` | `inherit` | `low` for simple greetings/acknowledgments; `high` for code questions and commands |
 | `summary_effort` | `inherit` | `low` for PR-wide synthesis, Korean translation/reformatting and guideline overflow path selection |
-| `conclusion_effort` | `inherit` | Keep the primary session's effort when finishing analysis without tools |
-| `submit_effort` | `inherit` | `low` when re-submitting the existing answer as StructuredOutput |
+| `conclusion_effort` | `low` | Finish with existing evidence without tools; set `inherit` to keep the primary effort or choose a supported level |
+| `submit_effort` | `low` | Final brief StructuredOutput retry if the first conclusion has no usable answer |
 
 The default allowlist includes `low`, `high`, `xhigh` and `max`. Some DeepSeek V4.1
 chat templates reject `medium` with HTTP 400 even if a proxy accepts the enum, so
@@ -279,7 +281,7 @@ guessing or silent remapping is performed. The list accepts only distinct concre
 levels; all explicitly requested levels and all possible selections of active
 `auto` policies must be in it. For example, a high-only backend can use
 `effort_supported_levels=["high"]` and `effort=high` with inherited task settings.
-An empty list is valid with only `default` policies.
+Set both `conclusion_effort` and `submit_effort` to `inherit` (or a supported level) explicitly when the backend does not support low. An empty list is valid with only `default` policies.
 
 `default` omits the kit's effort environment variable, preserving
 the Claude CLI/backend default behaviour. Task keys may use `inherit` (global policy,
@@ -305,7 +307,7 @@ Example extra config (or edit the corresponding keys in the workflow via `--set`
   "quality_verify_effort": "high",
   "mention_effort": "auto",
   "summary_effort": "low",
-  "conclusion_effort": "inherit",
+  "conclusion_effort": "low",
   "submit_effort": "low"
 }
 ```
@@ -678,6 +680,8 @@ range can also recover evidence: the agent reports the failed and later
 successful tool-use IDs and the fact it verified. The runner checks both IDs
 against the actual stream; the semantic relationship remains model-reported,
 not independently proven. Unrelated success alone does not clear an error.
+The tool guard closes exploration (budget, time or denial limit) without using `continue:false`; max turns and wall-clock deadlines still bound an uncooperative model.
+Review prompts include exact local base/head/merge-base SHAs rather than assuming a local branch or checkout HEAD; Git ancestry suffixes like HEAD~1 are accepted, but shell home expansion stays forbidden.
 PreToolUse checks explicit repository paths before charging the explore budget
 and suggests nearby names for verified missing paths. Post-tool failure hooks
 provide recovery guidance and reference IDs; missing-path probes and malformed

@@ -22,7 +22,7 @@ from review.validate import extract_output  # re-exported: the review kind's ext
 TIME_RESERVE_S = 300  # exploring stops this long before the chunk limit: one LLM call in flight
 MIN_CHUNK_S = 300
 MIN_START_S = 60  # a chunk is not started with less than this left before the deadline
-_PROSE_CAUSES = ("no structured output", "invalid output")  # the session ended by itself
+_SUBMIT_CAUSES = ("no structured output", "invalid output", "max_turns", "timeout")
 KOREAN_GRACE_S = 300  # Korean re-asks may run this long past the deadline (the job allows 20 min)
 
 
@@ -208,7 +208,10 @@ def _chunk_env(chunk, cfg, paths, base_env, kind: SessionKind = REVIEW, effort_k
     cfg = dict(cfg, explore_budget=cfg[kind.explore_key])
     primary = select_effort(cfg, kind.effort_key, chunk)
     level = (select_effort(cfg, effort_key, chunk, parent=primary) if effort_key else primary)
-    return build_env(cfg, paths["repo"], state, conf, base_env, effort=level), state
+    env = build_env(cfg, paths["repo"], state, conf, base_env, effort=level)
+    if paths.get("revision_hint"):
+        env["AI_REVIEW_REVISION_HINT"] = paths["revision_hint"]
+    return env, state
 
 
 def _attempt(chunk, total, paths, cmd, text, limit, env, kind: SessionKind = REVIEW):
@@ -256,32 +259,42 @@ def _run_chunk(chunk, prompt, total, cfg, paths, base_env, timeout_s=None, deadl
     if deadline is not None:
         end = min(end, deadline)
         limit = min(limit, end - t0)
-    # Only the exploring session gets the time stop: resumes must be able to answer.
+    # Only the exploring session gets the time stop: it denies tools, not the answer.
     timed = dict(env, AI_REVIEW_STOP_AT=str(time.time() + limit - _reserve(limit)))
+    hint = paths.get("revision_hint")
     st, out, sid, stats, info = attempt(build_command(cfg, paths["agents_file"], None, kind),
-                                        prompt, limit, timed)
+                                        (hint + "\n\n" + prompt) if hint else prompt, limit, timed)
     error = "timeout" if st == "timeout" else None
     if out:
         return done(out, stats, sid, error)
     if not sid:
         msg = error or info["stderr"] or "no output (exit %s)" % info["rc"]
         return _result(idx, "failed", None, stats, None, msg)
-    error = _cause(st, stats, state)  # the guard-stopped session is resumed like any other
+    error = _cause(st, stats, state)
+    # Never give the conclusion the unused part of a potentially hour-long exploration.
+    end = min(end, time.monotonic() + cfg["fallback_timeout_s"])
     limit = end - time.monotonic()
     if limit <= 0.5:
         return _result(idx, "incomplete", None, stats, sid, error + " → deadline")
     resume_env = with_effort(env, select_effort(cfg, "conclusion_effort", chunk,
                                                parent=env.get(ENV_KEY, "default")))
-    st2, out, sid2, stats2, _ = attempt(build_command(cfg, paths["agents_file"], sid, kind),
-                                        kind.fallback_prompt, limit, resume_env)
+    # Save a bounded share for an immediate submit-only retry, even if conclusion hits its cap.
+    submit_cap = cfg.get("submit_timeout_s", 90)
+    reserve = min(submit_cap, limit / 3) if limit > 1.5 else 0
+    conclusion_limit = min(cfg.get("conclusion_timeout_s", 120), limit - reserve)
+    st2, out, sid2, stats2, _ = attempt(build_command(
+        cfg, paths["agents_file"], sid, kind, resume_turns=cfg.get("conclusion_max_turns", 2)),
+        kind.fallback_prompt, conclusion_limit, resume_env)
     if out:  # the Korean pass must resume the session that holds this answer
         return done(out, stats2, sid2 or sid, error)
     cause2, limit = _cause(st2, stats2), end - time.monotonic()
-    if cause2 in _PROSE_CAUSES and limit > 0.5:
-        # the session ended by itself in prose: say the answer was not received, ask once more
+    if cause2 in _SUBMIT_CAUSES and limit > 0.5:
+        # No valid answer yet, including a model that used all conclusion turns.
         submit_env = with_effort(env, select_effort(cfg, "submit_effort", chunk))
         st3, out, sid3, stats3, _ = attempt(
-            build_command(cfg, paths["agents_file"], sid2 or sid, kind), SUBMIT_PROMPT, limit, submit_env)
+            build_command(cfg, paths["agents_file"], sid2 or sid, kind,
+                          resume_turns=cfg.get("submit_max_turns", 2)),
+            SUBMIT_PROMPT, min(limit, submit_cap), submit_env)
         if out:
             return done(out, stats3, sid3 or sid2 or sid, error)
         stats2, cause2 = stats3, _cause(st3, stats3)

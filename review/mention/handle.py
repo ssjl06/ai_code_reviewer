@@ -10,7 +10,7 @@ from review.claude_cmd import MENTION
 from review.claude_runner import reask_korean, run_chunk
 from review.diff_split import line_map, parse_unified_diff, reviewable
 from review.effort import simple_mention
-from review.gitutil import blob_id, diff_text, read_blobs
+from review.gitutil import GitError, blob_id, diff_text, read_blobs, revision_hint
 from review.ledger import CLOSED
 from review.mention import body, context, fetch, guideline, publish, recover
 from review.mention.apply import plan_actions
@@ -174,7 +174,13 @@ def _session(ph: Phase, n: int, m: dict, pr: dict, base: str, targets, thread) -
            "budget": cfg["mention_explore_budget"]}
     chunk = {"index": n - 1, "files": [], "est_tokens": 0,
              "simple_mention": simple_mention(m, ph.bot, targets)}  # m<n>, mention-<n>
-    r = run_chunk(chunk, context.build_prompt(m, ctx), None, ph.scfg, ph.paths, ph.env,
+    paths = dict(ph.paths)
+    try:
+        paths["revision_hint"] = revision_hint(ph.repo, base, ph.head)
+    except (GitError, OSError):
+        # A simple mention can still be answered when history has not been fetched.
+        pass
+    r = run_chunk(chunk, context.build_prompt(m, ctx), None, ph.scfg, paths, ph.env,
                   deadline=ph.end(), kind=MENTION)
     r = reask_korean(r, chunk, ph.scfg, ph.paths, ph.env, MENTION, ph.end())
     return {"r": r, "chunk": chunk}

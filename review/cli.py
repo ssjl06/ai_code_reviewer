@@ -18,7 +18,7 @@ from review.config import KIT_DIR, load_config
 from review.diff_split import build_chunks, line_map
 from review.failure import log, post, report_failure
 from review.github_api import GitHub, GitHubError
-from review.gitutil import GitError, git
+from review.gitutil import GitError, git, revision_hint
 from review.ledger import apply_waivers, assign_recheck, pending_after, prompt_lists, shown_lines
 from review.previous import anchor_of
 from review.prompt import orphan_split
@@ -277,7 +277,8 @@ def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, descri
                "added": scope["added"], "deleted": scope["deleted"], "explore_budget": cfg["explore_budget"]}
         ctx["rules"] = _chunk_rules(repo, chunks, cfg)
         paths = {"repo": repo, "work": out_dir,
-                 "agents_file": write_agents_file(AGENT_MD, out_dir)}
+                 "agents_file": write_agents_file(AGENT_MD, out_dir),
+                 "revision_hint": revision_hint(repo, scope["base"], head)}
         results, quality = review_chunks(chunks, ctx, scope, cfg, paths, env, head, deadline, run_all)
     review = merge(results, cfg, previous, scope["changed"],
                    scope["reviewable"] == 0 and not settle,

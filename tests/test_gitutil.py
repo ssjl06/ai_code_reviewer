@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from review.gitutil import (GitError, blob_id, changed_paths, diff_text, git, is_ancestor, read_blobs,
-                           renames_between)
+                           renames_between, revision_hint)
 
 
 def run(repo, *args):
@@ -36,6 +36,13 @@ class GitUtilTest(unittest.TestCase):
         run(cls.repo, "add", name)
         run(cls.repo, "commit", "-q", "-m", "m")
         return run(cls.repo, "rev-parse", "HEAD")
+
+    def test_revision_hint_uses_exact_local_commits_not_branch_names(self):
+        hint = revision_hint(self.repo, self.c1[:10], self.c2[:10])
+        self.assertIn("git diff %s...%s" % (self.c1, self.c2), hint)
+        self.assertIn("git show %s:파일경로" % self.c1, hint)
+        self.assertIn("git show %s:파일경로" % self.c2, hint)
+        self.assertIn("merge-base=" + self.c1, hint)
 
     def test_read_blobs(self):
         c = self._commit("bin.txt", "ok\n")
