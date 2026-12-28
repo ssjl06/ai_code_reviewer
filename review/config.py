@@ -29,7 +29,11 @@ def _check_known(defaults: Dict[str, Any], layer: Dict[str, Any]) -> None:
 
 
 # Keys removed from defaults.json: still accepted in an old config file or override, ignored with a warning.
-_RETIRED_KEYS = {"deny_limit": "deny_repeat_limit / deny_total_limit"}
+_RETIRED_KEYS = {
+    "deny_limit": "deny_repeat_limit / deny_total_limit",
+    "review_small_attempt_timeout_s": "review_attempt_timeout_s",
+    "review_small_max_tokens": "review_attempt_timeout_s",
+}
 
 
 def _drop_retired(layer: Dict[str, Any]) -> Dict[str, Any]:
@@ -69,11 +73,9 @@ def load_config(
                     ("conclusion_timeout_s", 1800), ("submit_timeout_s", 1800)):
         if type(config[key]) is not int or not 1 <= config[key] <= hi:
             raise ValueError("%s must be an integer in [1, %d]" % (key, hi))
-    for key, hi in (("review_attempt_timeout_s", 3600),
-                    ("review_small_attempt_timeout_s", 3600),
-                    ("review_small_max_tokens", 1000000)):
-        if type(config[key]) is not int or not 0 <= config[key] <= hi:
-            raise ValueError("%s must be an integer in [0, %d]" % (key, hi))
+    seconds = config["review_attempt_timeout_s"]
+    if type(seconds) is not int or not 0 <= seconds <= 3600:
+        raise ValueError("review_attempt_timeout_s must be an integer in [0, 3600]")
     validate_effort(config)
     return _fit_turns(config)
 

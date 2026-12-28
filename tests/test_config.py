@@ -12,7 +12,7 @@ class ConfigTest(unittest.TestCase):
     def test_bounded_conclusion_defaults_and_validation(self):
         cfg = load_config()
         self.assertEqual((cfg["conclusion_max_turns"], cfg["submit_max_turns"],
-                          cfg["conclusion_timeout_s"], cfg["submit_timeout_s"]), (2, 2, 120, 90))
+                          cfg["conclusion_timeout_s"], cfg["submit_timeout_s"]), (2, 2, 240, 240))
         for key in ("conclusion_max_turns", "submit_max_turns", "conclusion_timeout_s", "submit_timeout_s"):
             for value in (True, 0, -1, 1801, "2"):
                 with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
@@ -40,16 +40,26 @@ class ConfigTest(unittest.TestCase):
             "**/*.min.js", "**/*.pb.go", "**/*_pb2.py", ".github/ai-review/**",
             ".github/ai-review-rules/**"])
 
-    def test_review_attempt_caps(self):
-        cfg = load_config()
-        self.assertEqual((cfg["review_attempt_timeout_s"], cfg["review_small_attempt_timeout_s"],
-                          cfg["review_small_max_tokens"]), (600, 300, 8000))
-        for key, hi in (("review_attempt_timeout_s", 3600), ("review_small_attempt_timeout_s", 3600),
-                        ("review_small_max_tokens", 1000000)):
-            self.assertEqual(load_config(overrides={key: 0})[key], 0)
-            for value in (-1, hi + 1, True, "300"):
-                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
-                    load_config(overrides={key: value})
+    def test_review_attempt_cap(self):
+        self.assertEqual(load_config()["review_attempt_timeout_s"], 3000)
+        self.assertEqual(load_config(overrides={"review_attempt_timeout_s": 0})["review_attempt_timeout_s"], 0)
+        for value in (-1, 3601, True, "300"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "review_attempt_timeout_s"):
+                load_config(overrides={"review_attempt_timeout_s": value})
+
+    def test_removed_small_diff_limits_are_ignored_in_file_and_overrides(self):
+        legacy = {"review_small_attempt_timeout_s": 300, "review_small_max_tokens": 8000}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "cfg.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(dict(legacy, review_attempt_timeout_s=900), f)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                cfg = load_config(path, legacy)
+        self.assertEqual(cfg["review_attempt_timeout_s"], 900)
+        for key in legacy:
+            self.assertNotIn(key, cfg)
+            self.assertEqual(err.getvalue().count(key), 2)
 
     def test_final_summary_timeout(self):
         self.assertEqual(load_config()["final_summary_timeout_s"], 90)
