@@ -239,7 +239,7 @@ All keys are in `config/defaults.json`. Unknown keys are rejected. Override them
 | `deny_total_limit` | 20 | rule denials of any kind per session; the 21st closes exploration the same way. A denied call never uses the explore budget, and its message says so and names the allowed tool to use instead (Read, Glob, Grep, read-only git), so different honest mistakes do not end the exploration (each denied call still costs a turn). Each chunk's Actions log line lists what was denied, e.g. `[c2] 거부된 호출 7건: make×3 cat×2 Read(저장소 밖)×2`. The old `deny_limit` key is ignored with a warning. Env `AI_REVIEW_DENY_TOTAL_LIMIT` |
 | `llm_timeout_ms` / `bash_timeout_ms` | 600000 / 60000 | per request / per git command |
 | `chunk_timeout_s` / `fallback_timeout_s` | 3600 / 600 | ceiling per chunk / Korean re-ask, and the conclusion's share. The scheduling limit is `min(chunk_timeout_s, deadline_s / rounds - fallback_timeout_s)`, at least 300 s, where rounds is chunks / `concurrency` rounded up. The common first-attempt cap and time left can reduce this further. The first attempt and the conclusion share one absolute end, limit + `fallback_timeout_s` after the chunk starts and never past the deadline: the conclusion also has a separate total cap of fallback_timeout_s from the end of exploration; unused exploration time is not carried over. Exploring stops `min(5 min, limit / 4)` before that limit, so never at the start (at 225 s of a 300 s limit): the guard denies further exploration, leaving the same session able to answer |
-| `review_attempt_timeout_s` | 600 | Hard wall-clock cap for every initial review subprocess, regardless of diff size. Set 0 to disable this additional cap. The chunk and overall deadlines can shorten it. Not used for mentions, context, verification, translation or summary. |
+| `review_attempt_timeout_s` | 3000 | Hard wall-clock cap for every initial review subprocess, regardless of diff size. Set 0 to disable this additional cap. The chunk and overall deadlines can shorten it. Not used for mentions, context, verification, translation or summary. |
 | `conclusion_max_turns` / `submit_max_turns` | 2 / 2 | turn caps for the first conclusion-only resume and the final submit-only retry; both have no exploration tools |
 | `conclusion_timeout_s` / `submit_timeout_s` | 240 / 240 | per-resume wall-clock caps, further bounded by fallback_timeout_s and the absolute deadline; a share is reserved for the last retry |
 | `deadline_s` | 18000 | whole run (300 min; the job's `timeout-minutes` is 360, leaving 60 min for checkout and posting). The deadline-derived upper bound is further shortened by the common first-attempt cap. A chunk is not started with under 60 s left: it ends `incomplete` with `deadline` and the next run reviews it. Korean re-asks run after every chunk has finished, `concurrency` at a time, each limited by `fallback_timeout_s` and by 5 min past the deadline, which leaves 15 min of the job for checkout and posting. Raise both together |
@@ -294,10 +294,12 @@ Both the default and legacy `effort=auto` use low for every task, including veri
 context, mentions, synthesis and retries. Neither diff complexity nor task type
 automatically raises effort. The default exploration cap is 20 tool calls and 30 turns; the
 reviewer should submit as soon as it has enough evidence, not exhaust the cap.
-Each first review attempt has the same 600 s wall-clock limit, regardless of diff
-size. At 450 s the guard starts refusing new exploration calls, but a model call
-already in progress can run until the hard limit. A shorter remaining deadline
-takes precedence. If the first attempt cannot submit a result, a resumable session
+Each first review attempt has the same 50-minute (3000 s) wall-clock cap, regardless
+of diff size. With the full budget, the guard stops new exploration calls after
+45 minutes (2700 s), leaving 5 minutes for the model to finish and submit.
+The scheduling limit or remaining deadline can shorten both times. For example,
+with the default settings, 23 chunks get at most 1650 s each and 40 get 685 s.
+If the first attempt cannot submit a result, a resumable session
 gets up to 240 s for the conclusion and, if needed, another 240 s for the final
 submit-only retry. Both retries have no exploration tools and remain subject to the
 existing fallback and overall deadlines. These limits are ceilings, not waits.

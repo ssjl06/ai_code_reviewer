@@ -272,7 +272,7 @@ class RunnerTest(unittest.TestCase):
 
     def test_chunk_limit_examples(self):
         cfg = load_config()
-        self.assertEqual([chunk_limit(cfg, n) for n in (1, 3, 23, 40)], [600, 600, 600, 600])
+        self.assertEqual([chunk_limit(cfg, n) for n in (1, 3, 23, 40)], [3000, 3000, 1650, 685])
         cfg["review_attempt_timeout_s"] = 0
         self.assertEqual([chunk_limit(cfg, n) for n in (1, 3, 23, 40)], [3600, 3600, 1650, 685])
 
@@ -285,8 +285,9 @@ class RunnerTest(unittest.TestCase):
     def test_run_all_uses_chunk_limit_capped_by_time_left(self):
         cfg = load_config()
         uncapped = dict(cfg, review_attempt_timeout_s=0)
-        for config, tokens, left, want in ((cfg, 100, 100000, 600),
-                                           (cfg, 9000, 100000, 600),
+        for config, tokens, left, want in ((cfg, 100, 100000, 1650),
+                                           (cfg, 9000, 100000, 1650),
+                                           (dict(cfg, review_attempt_timeout_s=600), 100, 100000, 600),
                                            (uncapped, 100, 100000, 1650),
                                            (cfg, 100, 100, 100),
                                            (cfg, 100, 61, 61)):

@@ -86,9 +86,9 @@ class AbsoluteEndTest(SimBase):
                           deadline)
         return r, self.clock.now - t0
 
-    def test_40_chunk_share_is_685_before_the_common_cap(self):
+    def test_40_chunk_share_shortens_the_common_cap(self):
         self.assertEqual(chunk_limit(dict(self.cfg, review_attempt_timeout_s=0), 40), 685)
-        self.assertEqual(chunk_limit(self.cfg, 40), 600)
+        self.assertEqual(chunk_limit(self.cfg, 40), 685)
 
     def test_simulated_685_run_and_110_conclusion(self):
         self.script = lambda text, sid: (685, None, "s") if text == "P" else (110, KO, "s")
@@ -177,13 +177,13 @@ class UniformAttemptLimitTest(SimBase):
         chunks = self.chunks(4)
         for chunk, tokens in zip(chunks, (1, 8000, 8001, 20000)):
             chunk["est_tokens"] = tokens
-        self.script = lambda text, sid: (409, KO, "s")
+        self.script = lambda text, sid: (2400, KO, "s")
         with contextlib.redirect_stdout(self.log):
             results = run_all(chunks, ["P"] * 4, dict(self.cfg, concurrency=1), self.paths,
                               self.env, self.clock.now + 18000)
         self.assertEqual([r["status"] for r in results], ["ok"] * 4)
-        self.assertEqual([c["limit"] for c in self.calls], [600] * 4)
-        self.assertEqual([float(c["stop_at"]) - c["start"] for c in self.calls], [450] * 4)
+        self.assertEqual([c["limit"] for c in self.calls], [3000] * 4)
+        self.assertEqual([float(c["stop_at"]) - c["start"] for c in self.calls], [2700] * 4)
 
     def test_common_cap_can_be_tuned_or_disabled(self):
         cfg = dict(self.cfg, review_attempt_timeout_s=900)
@@ -197,32 +197,32 @@ class UniformAttemptLimitTest(SimBase):
         for needs_submit in (False, True):
             with self.subTest(needs_submit=needs_submit):
                 self.calls.clear()
-                self.script = lambda text, sid: ((600, None, "s") if not sid else
+                self.script = lambda text, sid: ((3000, None, "s") if not sid else
                                                 (180, KO, sid) if not needs_submit or text == SUBMIT_PROMPT
                                                 else (240, None, sid))
                 rs = self.review(1)
                 self.assertEqual((rs[0]["status"], rs[0]["error"]), ("ok", "timeout"))
                 self.assertEqual(self.texts(), ["P0", FALLBACK_PROMPT] + ([SUBMIT_PROMPT] if needs_submit else []))
-                self.assertEqual(rs[0]["stats"]["wall_s"], 1020 if needs_submit else 780)
+                self.assertEqual(rs[0]["stats"]["wall_s"], 3420 if needs_submit else 3180)
 
     def test_slow_model_without_tools_gets_hard_cut_and_low_resume(self):
-        self.script = lambda text, sid: (2400, None, "s") if not sid else (10, KO, sid)
+        self.script = lambda text, sid: (3600, None, "s") if not sid else (10, KO, sid)
         t0 = self.clock.now
         # Old per-chunk timeout, tool and turn overrides cannot bypass the new wall-clock cap.
         rs = self.review(1, chunk_timeout_s=3600, explore_budget=50, max_turns=60)
-        self.assertEqual((rs[0]["status"], rs[0]["error"], self.clock.now - t0), ("ok", "timeout", 610))
-        self.assertEqual(self.calls[0]["limit"], 600)
-        self.assertEqual(float(self.calls[0]["stop_at"]) - t0, 450)
+        self.assertEqual((rs[0]["status"], rs[0]["error"], self.clock.now - t0), ("ok", "timeout", 3010))
+        self.assertEqual(self.calls[0]["limit"], 3000)
+        self.assertEqual(float(self.calls[0]["stop_at"]) - t0, 2700)
         self.assertEqual(self.calls[1]["sid"], "s")
         self.assertEqual(self.calls[1]["text"], FALLBACK_PROMPT)
         self.assertEqual([c["effort"] for c in self.calls], ["low", "low"])
 
     def test_timeout_never_turns_missing_output_into_approval(self):
-        self.script = lambda text, sid: (2400, None, "s")
+        self.script = lambda text, sid: (3600, None, "s")
         result = self.review(1)[0]
         self.assertEqual(result["status"], "incomplete")
         self.assertIsNone(result["output"])
-        self.assertEqual([c["limit"] for c in self.calls], [600, 240, 240])
+        self.assertEqual([c["limit"] for c in self.calls], [3000, 240, 240])
 
 
 class KoreanPassTest(SimBase):

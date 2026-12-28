@@ -26,7 +26,7 @@
   "llm_timeout_ms": 600000,
   "bash_timeout_ms": 60000,
   "chunk_timeout_s": 3600,
-  "review_attempt_timeout_s": 600,
+  "review_attempt_timeout_s": 3000,
   "fallback_timeout_s": 600,
   "deadline_s": 18000,
   "mention_explore_budget": 20,

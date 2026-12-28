@@ -41,7 +41,7 @@ class ConfigTest(unittest.TestCase):
             ".github/ai-review-rules/**"])
 
     def test_review_attempt_cap(self):
-        self.assertEqual(load_config()["review_attempt_timeout_s"], 600)
+        self.assertEqual(load_config()["review_attempt_timeout_s"], 3000)
         self.assertEqual(load_config(overrides={"review_attempt_timeout_s": 0})["review_attempt_timeout_s"], 0)
         for value in (-1, 3601, True, "300"):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "review_attempt_timeout_s"):
