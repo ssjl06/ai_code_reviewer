@@ -40,6 +40,7 @@ def unique_id(f: dict, taken: Set[str]) -> str:
 
 
 def new_issue(f: dict) -> dict:
+    """Keep a bounded source excerpt for rechecks, not for the public list."""
     line = f["line"]
     return {"id": f["id"], "file": f["file"], "line": line, "lo": line, "hi": line,
             "status": "open", "severity": f["severity"], "blocking": f["blocking"],

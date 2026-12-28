@@ -119,6 +119,17 @@ class BodyTest(unittest.TestCase):
         self.assertIn("@\u200bsomeone 도", quote)
         self.assertEqual(parse_reply(t), "i:7")
 
+    def test_mention_reuses_only_the_validated_display_sentence(self):
+        sentence = "경고에 안내된 설정은 토큰 수 대신 시간을 제한합니다."
+        issues = [dict(rec(1), display_summary=sentence, excerpt="이 키와"),
+                  dict(rec(2), excerpt="이 키와")]
+        text, _ = mention_review("kim", "https://x/1", "답", state(issues), "COMMENT", "요약")
+        visible = text.split("<!--")[0]
+        self.assertIn(sentence, visible)
+        self.assertNotIn("제목 1", visible)
+        self.assertIn("제목 2", visible)
+        self.assertNotIn("이 키와", visible)
+
     def test_remaining_list_includes_unclear(self):
         st = state([rec(1, blocking=True), rec(2, blocking=True)])
         st["unclear"] = [rec(2)["id"]]

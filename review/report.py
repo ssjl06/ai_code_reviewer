@@ -3,8 +3,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from review.ledger import SEV_RANK
+
+
+def issue_sentence(value):
+    """Accept only a short, visibly finished Korean sentence. Never complete a fragment."""
+    if not isinstance(value, str) or len(value) > 180 or len(value.splitlines()) != 1:
+        return ""
+    text = " ".join(value.split())
+    if not re.search(r"[가-힣][다요]\.$", text) or re.search(r"[.!?]\s|…|\.\.\.|[<>]", text):
+        return ""
+    return text
 
 
 def _ordered(issues):

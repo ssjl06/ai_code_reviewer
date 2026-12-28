@@ -25,7 +25,7 @@ INTERNAL_LABEL = re.compile(r"(?i)(?<![A-Za-z0-9_])(?:c\d+|chunk\s+\d+|(?:조각
 
 def normalize(obj):
     """Reject an invalid answer rather than slicing prose in the middle of a sentence."""
-    if not isinstance(obj, dict) or set(obj) != {"checks"}:
+    if not isinstance(obj, dict) or "checks" not in obj or set(obj) - {"checks", "issue_summaries"}:
         return None
     rows = obj["checks"]
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_CHECKS:
@@ -42,11 +42,33 @@ def normalize(obj):
     return checks
 
 
-def _extract(result):
+def _issue_summaries(rows, allowed):
+    """An unknown, repeated or malformed ID cannot supply a different issue's text."""
+    summaries, seen = {}, set()
+    for row in rows if isinstance(rows, list) else ():
+        key = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(key, str) or key not in allowed:
+            continue
+        if key in seen:
+            summaries.pop(key, None)
+            continue
+        seen.add(key)
+        if set(row) != {"id", "sentence"}:
+            continue
+        sentence = report.issue_sentence(row["sentence"])
+        if sentence and not INTERNAL_LABEL.search(sentence):
+            summaries[key] = sentence
+    return summaries
+
+
+def _extract(result, allowed=()):
     if not result or result.get("is_error") or result.get("subtype") != "success":
         return None
-    checks = normalize(result.get("structured_output"))
-    return {"checks": checks} if checks else None
+    obj = result.get("structured_output")
+    checks = normalize(obj)
+    if not checks:
+        return None
+    return {"checks": checks, "issue_summaries": _issue_summaries(obj.get("issue_summaries"), allowed)}
 
 
 SUMMARY = SessionKind("pr-summary", os.path.join(KIT_DIR, "config", "final-summary-schema.json"),
@@ -67,6 +89,26 @@ def _bounded(rows, budget):
     return {"items": kept, "omitted": len(rows) - len(kept)}
 
 
+def _issue_inputs(issues):
+    """Fit identities first, then add complete evidence fields without slicing text."""
+    rows = [{k: i.get(k) for k in ("id", "file", "line", "title", "status", "source")} for i in issues]
+    selected = _bounded(rows, ISSUE_BUDGET)
+    by_id = {i.get("id"): i for i in issues}
+    remaining = ISSUE_BUDGET - sum(len(json.dumps(row, ensure_ascii=False)) + 2
+                                   for row in selected["items"])
+    for row in selected["items"]:
+        issue = by_id[row["id"]]
+        for key, field in (("detail", "detail"), ("note", "note"), ("previous_excerpt", "excerpt")):
+            value = issue.get(field)
+            if not value:
+                continue
+            cost = len(json.dumps({key: value}, ensure_ascii=False))
+            if cost <= remaining:
+                row[key] = value
+                remaining -= cost
+    return selected
+
+
 def _data(review, mode):
     cov = review["coverage"]
     issues = report.from_review(review)
@@ -77,9 +119,7 @@ def _data(review, mode):
                      "completed_files": len(cov["complete_files"]),
                      "incomplete_files": _bounded(cov["incomplete_files"], FILE_BUDGET)},
         "final_issue_counts": report.counts(issues),
-        "final_issues": _bounded([{"file": i.get("file"), "title": i.get("title"),
-                                  "status": i["status"], "source": i["source"]}
-                                 for i in issues], ISSUE_BUDGET),
+        "final_issues": _issue_inputs(issues),
         # These notes are not authoritative findings. The final issue list above
         # is from the post-quality-gate, deduplicated ledger.
         "review_notes": _bounded([{"status": n["status"], "summary": n["summary"],
@@ -131,7 +171,8 @@ def generate(review, mode, cfg, repo, out_dir, env, deadline):
             return {"status": status, "checks": []}
         if info.get("rc") != 0 or info.get("stream_parse_error"):
             return {"status": "failed", "checks": []}
-        out = _extract(stats.get("result"))
+        allowed = {i["id"] for i in data["final_issues"]["items"]}
+        out = _extract(stats.get("result"), allowed)
         return dict(out, status="ok") if out else {"status": "invalid_output", "checks": []}
     except Exception as exc:
         # Display-only enrichment must never prevent publication of the real result.

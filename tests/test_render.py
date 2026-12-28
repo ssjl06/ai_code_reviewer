@@ -127,10 +127,14 @@ class RenderTest(unittest.TestCase):
 
     def test_folded_section_survives_a_full_body(self):
         prev = [{"file": "a.cu", "line": n + 1, "title": "t" * 80, "status": "open",
-                 "note": "n" * 100} for n in range(160)]
+                 "id": str(n)} for n in range(160)]
         folded = [dict(FIND(title="F%d" % n), dup_of="i1", folded=True) for n in range(5)]
         st = {"sha": "abc", "pad": "p" * 39900}
-        body = render_body(REVIEW(previous=prev, folded=folded), [], META, st)
+        sentence = "가" * 168 + "입니다."
+        summaries = {p["id"]: sentence for p in prev}
+        body = render_body(REVIEW(previous=prev, folded=folded,
+                                  final_summary={"status": "ok", "issue_summaries": summaries}), [], META, st)
+        self.assertTrue(all(row.endswith(sentence) for row in body.splitlines() if "기존 미해결]" in row))
         self.assertLessEqual(len(body), MAX_BODY)
         self.assertIn("### 기존 이슈에 합쳐진 지적 (5건)", body)
         self.assertIn("잔여 이슈: 160건", body)
@@ -308,6 +312,27 @@ class RenderTest(unittest.TestCase):
             self.assertIn("- " + check, b)
         for hidden in ("[c1]", "[c2]", "내부 요약", "조각", "chunks"):
             self.assertNotIn(hidden, b.split("<!--")[0])
+
+    def test_remaining_issues_show_a_sentence_instead_of_the_title_and_a_fragment(self):
+        issue = dict(FIND(sev="minor", title="잘못된 설정 안내", blocking=False),
+                     id="93cc2c0a", file=".github/ai-review/review/config.py", line=35,
+                     status="open", excerpt="기존 config 파일에 이 키와", note="이 키와" * 80)
+        sentence = "review_small_max_tokens의 폐기 경고가 시간 제한 키를 대체 설정으로 잘못 안내합니다."
+        new = dict(FIND(title="다른 문제"), id="new")
+        old = dict(issue, id="old", status="unclear", title="확인할 문제")
+        summary = {"status": "ok", "issue_summaries": {"93cc2c0a": sentence, "old": "미완성 문장"}}
+        review = REVIEW(previous=[issue, old], findings=[new], final_summary=summary)
+        text = render_body(review, [], META, ST)
+        self.assertIn("[경미 · 기존 미해결] `93cc2c0a` `.github/ai-review/review/config.py:35` " + sentence, text)
+        self.assertNotIn("잘못된 설정 안내", text)
+        self.assertIn("확인할 문제", text)
+        self.assertIn("다른 문제", text)
+        self.assertNotIn("이 키와", text)
+        self.assertNotIn("미완성 문장", text)
+        review["final_summary"] = {"status": "timeout"}
+        fallback = render_body(review, [], META, ST)
+        self.assertIn("잘못된 설정 안내", fallback)
+        self.assertNotIn("이 키와", fallback)
 
     def test_legacy_previous_evidence_does_not_resurface_partitions(self):
         cov = {"status": "CARRIED_FORWARD", "complete_files": [], "target_files": 0,

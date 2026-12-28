@@ -10,7 +10,7 @@ from review.render import state_marker
 from review.validate import compact_issue, expand_issue
 
 MARKER_BUDGET = 40000
-_DISPLAY = ("title", "excerpt")
+_DISPLAY = ("title", "excerpt", "display_summary")
 
 
 def _len(obj: Any) -> int:
@@ -89,7 +89,8 @@ def _blanked(issues: List[dict], order: List[int], k: int) -> List[dict]:
 
 def fit_state(state: dict, budget: int = MARKER_BUDGET,
               partial: AbstractSet[str] = frozenset()) -> dict:
-    """In order, until the marker fits: move the largest files from seen to seen_files, move
+    """In order, until the marker fits: discard optional display summaries, move the largest
+    files from seen to seen_files, move
     the closed issues into the compact `closed` map (title, excerpt and anchor go), drop title
     and excerpt of the open non-blocking issues, then of the open blocking ones (oldest first),
     drop seen, seen_files and seen_hunks (the display text that then fits is kept), then drop
@@ -99,6 +100,10 @@ def fit_state(state: dict, budget: int = MARKER_BUDGET,
     st = dict(state, seen=dict(state.get("seen") or {}),
               seen_files=dict(state.get("seen_files") or {}),
               issues=[dict(i) for i in state.get("issues") or []])
+    # Sacrifice optional presentation text before any existing ledger fields.
+    if not _fits(st, budget):
+        for issue in st["issues"]:
+            issue.pop("display_summary", None)
     _move_seen(st, budget, partial)
     if _fits(st, budget):
         return st
