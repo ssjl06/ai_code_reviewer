@@ -12,7 +12,7 @@ class ConfigTest(unittest.TestCase):
     def test_bounded_conclusion_defaults_and_validation(self):
         cfg = load_config()
         self.assertEqual((cfg["conclusion_max_turns"], cfg["submit_max_turns"],
-                          cfg["conclusion_timeout_s"], cfg["submit_timeout_s"]), (2, 2, 240, 240))
+                          cfg["conclusion_timeout_s"], cfg["submit_timeout_s"]), (2, 2, 600, 240))
         for key in ("conclusion_max_turns", "submit_max_turns", "conclusion_timeout_s", "submit_timeout_s"):
             for value in (True, 0, -1, 1801, "2"):
                 with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):

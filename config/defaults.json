@@ -13,7 +13,7 @@
   "submit_effort": "low",
   "conclusion_max_turns": 2,
   "submit_max_turns": 2,
-  "conclusion_timeout_s": 240,
+  "conclusion_timeout_s": 600,
   "submit_timeout_s": 240,
   "chunk_max_tokens": 20000,
   "max_chunks": 40,

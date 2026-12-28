@@ -282,7 +282,7 @@ def _run_chunk(chunk, prompt, total, cfg, paths, base_env, timeout_s=None, deadl
     # Save a bounded share for an immediate submit-only retry, even if conclusion hits its cap.
     submit_cap = cfg.get("submit_timeout_s", 240)
     reserve = min(submit_cap, limit / 3) if limit > 1.5 else 0
-    conclusion_limit = min(cfg.get("conclusion_timeout_s", 240), limit - reserve)
+    conclusion_limit = min(cfg.get("conclusion_timeout_s", 600), limit - reserve)
     st2, out, sid2, stats2, _ = attempt(build_command(
         cfg, paths["agents_file"], sid, kind, resume_turns=cfg.get("conclusion_max_turns", 2)),
         kind.fallback_prompt, conclusion_limit, resume_env)

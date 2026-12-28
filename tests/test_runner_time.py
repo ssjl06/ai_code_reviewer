@@ -107,15 +107,27 @@ class AbsoluteEndTest(SimBase):
         self.script = lambda text, sid: (400, None, "s") if text == "P" else (110, KO, "s")
         r, took = self.one()
         self.assertEqual((r["status"], took), ("ok", 510))
-        self.assertEqual(self.calls[1]["limit"], 240)
+        self.assertEqual(self.calls[1]["limit"], 400)
+
+    def test_slow_conclusion_after_240_seconds_needs_no_submit_retry(self):
+        for omit_key in (False, True):
+            with self.subTest(omit_key=omit_key):
+                self.calls.clear()
+                if omit_key:
+                    del self.cfg["conclusion_timeout_s"]
+                self.script = lambda text, sid: (685, None, "s") if not sid else (350, KO, sid)
+                r, took = self.one()
+                self.assertEqual((r["status"], took), ("ok", 1035))
+                self.assertEqual(self.texts(), ["P", FALLBACK_PROMPT])
+                self.assertEqual(self.calls[1]["limit"], 400)
 
     def test_timed_out_conclusion_can_submit_in_ten_seconds(self):
         from review.prompt import SUBMIT_PROMPT
         self.script = lambda text, sid: ((520, None, "s") if not sid else
-                                        (10, KO, sid) if text == SUBMIT_PROMPT else (300, None, sid))
+                                        (10, KO, sid) if text == SUBMIT_PROMPT else (500, None, sid))
         r, took = self.one(limit=3600)
-        self.assertEqual((r["status"], took), ("ok", 770))
-        self.assertEqual([c["limit"] for c in self.calls[1:]], [240, 240])
+        self.assertEqual((r["status"], took), ("ok", 930))
+        self.assertEqual([c["limit"] for c in self.calls[1:]], [400, 200])
 
     def test_fallback_total_is_capped_even_with_long_attempt_caps(self):
         self.cfg.update(fallback_timeout_s=60, conclusion_timeout_s=500, submit_timeout_s=500)
@@ -199,11 +211,11 @@ class UniformAttemptLimitTest(SimBase):
                 self.calls.clear()
                 self.script = lambda text, sid: ((3000, None, "s") if not sid else
                                                 (180, KO, sid) if not needs_submit or text == SUBMIT_PROMPT
-                                                else (240, None, sid))
+                                                else (400, None, sid))
                 rs = self.review(1)
                 self.assertEqual((rs[0]["status"], rs[0]["error"]), ("ok", "timeout"))
                 self.assertEqual(self.texts(), ["P0", FALLBACK_PROMPT] + ([SUBMIT_PROMPT] if needs_submit else []))
-                self.assertEqual(rs[0]["stats"]["wall_s"], 3420 if needs_submit else 3180)
+                self.assertEqual(rs[0]["stats"]["wall_s"], 3580 if needs_submit else 3180)
 
     def test_slow_model_without_tools_gets_hard_cut_and_low_resume(self):
         self.script = lambda text, sid: (3600, None, "s") if not sid else (10, KO, sid)
@@ -222,7 +234,7 @@ class UniformAttemptLimitTest(SimBase):
         result = self.review(1)[0]
         self.assertEqual(result["status"], "incomplete")
         self.assertIsNone(result["output"])
-        self.assertEqual([c["limit"] for c in self.calls], [3000, 240, 240])
+        self.assertEqual([c["limit"] for c in self.calls], [3000, 400, 200])
 
 
 class KoreanPassTest(SimBase):
