@@ -238,12 +238,11 @@ All keys are in `config/defaults.json`. Unknown keys are rejected. Override them
 | `deny_repeat_limit` | 3 | denials of the identical call (same tool and input; Bash whitespace ignored) per session; the 3rd closes exploration for that session but leaves StructuredOutput available. Env `AI_REVIEW_DENY_REPEAT_LIMIT` |
 | `deny_total_limit` | 20 | rule denials of any kind per session; the 21st closes exploration the same way. A denied call never uses the explore budget, and its message says so and names the allowed tool to use instead (Read, Glob, Grep, read-only git), so different honest mistakes do not end the exploration (each denied call still costs a turn). Each chunk's Actions log line lists what was denied, e.g. `[c2] 거부된 호출 7건: make×3 cat×2 Read(저장소 밖)×2`. The old `deny_limit` key is ignored with a warning. Env `AI_REVIEW_DENY_TOTAL_LIMIT` |
 | `llm_timeout_ms` / `bash_timeout_ms` | 600000 / 60000 | per request / per git command |
-| `chunk_timeout_s` / `fallback_timeout_s` | 3600 / 600 | ceiling per chunk / Korean re-ask, and the conclusion's share. A chunk's limit is `min(chunk_timeout_s, deadline_s / rounds - fallback_timeout_s)`, at least 300 s, where rounds is chunks / `concurrency` rounded up. The first attempt and the conclusion share one absolute end, limit + `fallback_timeout_s` after the chunk starts and never past the deadline: the conclusion also has a separate total cap of fallback_timeout_s from the end of exploration; unused exploration time is not carried over. Exploring stops `min(5 min, limit / 4)` before that limit, so never at the start (at 225 s of a 300 s limit): the guard denies further exploration, leaving the same session able to answer |
-| `review_attempt_timeout_s` / `review_small_attempt_timeout_s` | 600 / 300 | Additional hard wall-clock caps on the first review subprocess; the small cap applies when estimated diff tokens are at most the small threshold. Each cap can be disabled with 0. The existing chunk/overall deadline can only shorten them. Soft tool stop precedes each actual limit; bounded conclusion resumes still get their own time. Not used for mentions, context, verification, translation or summary. |
-| `review_small_max_tokens` | 8000 | Estimated diff token threshold for the smaller first-attempt cap; set 0 to disable the threshold |
+| `chunk_timeout_s` / `fallback_timeout_s` | 3600 / 600 | ceiling per chunk / Korean re-ask, and the conclusion's share. The scheduling limit is `min(chunk_timeout_s, deadline_s / rounds - fallback_timeout_s)`, at least 300 s, where rounds is chunks / `concurrency` rounded up. The common first-attempt cap and time left can reduce this further. The first attempt and the conclusion share one absolute end, limit + `fallback_timeout_s` after the chunk starts and never past the deadline: the conclusion also has a separate total cap of fallback_timeout_s from the end of exploration; unused exploration time is not carried over. Exploring stops `min(5 min, limit / 4)` before that limit, so never at the start (at 225 s of a 300 s limit): the guard denies further exploration, leaving the same session able to answer |
+| `review_attempt_timeout_s` | 600 | Hard wall-clock cap for every initial review subprocess, regardless of diff size. Set 0 to disable this additional cap. The chunk and overall deadlines can shorten it. Not used for mentions, context, verification, translation or summary. |
 | `conclusion_max_turns` / `submit_max_turns` | 2 / 2 | turn caps for the first conclusion-only resume and the final submit-only retry; both have no exploration tools |
-| `conclusion_timeout_s` / `submit_timeout_s` | 120 / 90 | per-resume wall-clock caps, further bounded by fallback_timeout_s and the absolute deadline; a share is reserved for the last retry |
-| `deadline_s` | 18000 | whole run (300 min; the job's `timeout-minutes` is 360, leaving 60 min for checkout and posting). The deadline-derived upper bound is further shortened by the first-attempt caps. A chunk is not started with under 60 s left: it ends `incomplete` with `deadline` and the next run reviews it. Korean re-asks run after every chunk has finished, `concurrency` at a time, each limited by `fallback_timeout_s` and by 5 min past the deadline, which leaves 15 min of the job for checkout and posting. Raise both together |
+| `conclusion_timeout_s` / `submit_timeout_s` | 240 / 240 | per-resume wall-clock caps, further bounded by fallback_timeout_s and the absolute deadline; a share is reserved for the last retry |
+| `deadline_s` | 18000 | whole run (300 min; the job's `timeout-minutes` is 360, leaving 60 min for checkout and posting). The deadline-derived upper bound is further shortened by the common first-attempt cap. A chunk is not started with under 60 s left: it ends `incomplete` with `deadline` and the next run reviews it. Korean re-asks run after every chunk has finished, `concurrency` at a time, each limited by `fallback_timeout_s` and by 5 min past the deadline, which leaves 15 min of the job for checkout and posting. Raise both together |
 | `block_severities`, `block_confidence` | critical, major; 80 | what blocks |
 | `min_confidence` | 50 | findings below this are dropped |
 | `mention_explore_budget` | 20 | tool calls per mention session |
@@ -295,13 +294,17 @@ Both the default and legacy `effort=auto` use low for every task, including veri
 context, mentions, synthesis and retries. Neither diff complexity nor task type
 automatically raises effort. The default exploration cap is 20 tool calls and 30 turns; the
 reviewer should submit as soon as it has enough evidence, not exhaust the cap.
-Wall-clock time is also bounded independently of tool count: by default a chunk of
-up to 8,000 estimated diff tokens has a 300 s first-attempt limit (tool stop after
-225 s), otherwise 600 s (tool stop after 450 s); existing deadline limits may
-shorten either. A slow or stalled model cannot keep the first subprocess alive
-until the old hour-long chunk limit. Conclusion and submit-only retry caps remain
-120 s and 90 s. If essential context or a valid review is missing, the result still
-cannot approve; do not treat a timeout as evidence of complete coverage.
+Each first review attempt has the same 600 s wall-clock limit, regardless of diff
+size. At 450 s the guard starts refusing new exploration calls, but a model call
+already in progress can run until the hard limit. A shorter remaining deadline
+takes precedence. If the first attempt cannot submit a result, a resumable session
+gets up to 240 s for the conclusion and, if needed, another 240 s for the final
+submit-only retry. Both retries have no exploration tools and remain subject to the
+existing fallback and overall deadlines. These limits are ceilings, not waits.
+Legacy `review_small_attempt_timeout_s` and `review_small_max_tokens` in config files
+or CLI overrides are ignored with a warning. Remove them and set only
+`review_attempt_timeout_s` to tune the first attempt for all diffs.
+If essential context or a valid review is missing, the result cannot approve; do not treat a timeout as evidence of complete coverage.
 These are subprocess caps, not a whole-PR latency guarantee (queueing, multiple
 chunks, optional verification and publishing add time).
 Independent candidate verification uses low effort by default; opt in to high with

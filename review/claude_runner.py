@@ -121,26 +121,11 @@ def _reserve(limit):
 
 
 def chunk_limit(cfg: dict, n_chunks: int) -> int:
-    """Seconds one chunk may take so `n_chunks` fit the deadline, a resume fallback included."""
+    """One first-attempt limit for every review chunk, independent of diff size."""
     rounds = max(1, math.ceil(n_chunks / cfg["concurrency"]))
     share = cfg["deadline_s"] // rounds - cfg["fallback_timeout_s"]
-    return max(MIN_CHUNK_S, min(cfg["chunk_timeout_s"], share))
-
-
-def review_attempt_limit(cfg: dict, chunk: dict, limit: int) -> int:
-    """Cap the first review subprocess, regardless of tool or turn count.
-
-    Unlike the guard's soft stop this bounds even a model stuck thinking without
-    making a tool call. Both caps are optional; never extend the existing limit.
-    """
-    caps = [limit]
-    if cfg.get("review_attempt_timeout_s", 0):
-        caps.append(cfg["review_attempt_timeout_s"])
-    threshold = cfg.get("review_small_max_tokens", 0)
-    if (threshold and chunk["est_tokens"] <= threshold
-            and cfg.get("review_small_attempt_timeout_s", 0)):
-        caps.append(cfg["review_small_attempt_timeout_s"])
-    return min(caps)
+    limit = max(MIN_CHUNK_S, min(cfg["chunk_timeout_s"], share))
+    return min(limit, cfg.get("review_attempt_timeout_s") or limit)
 
 
 def _cause(st, stats, state=None):
@@ -295,9 +280,9 @@ def _run_chunk(chunk, prompt, total, cfg, paths, base_env, timeout_s=None, deadl
     resume_env = with_effort(env, select_effort(cfg, "conclusion_effort", chunk,
                                                parent=env.get(ENV_KEY, "default")))
     # Save a bounded share for an immediate submit-only retry, even if conclusion hits its cap.
-    submit_cap = cfg.get("submit_timeout_s", 90)
+    submit_cap = cfg.get("submit_timeout_s", 240)
     reserve = min(submit_cap, limit / 3) if limit > 1.5 else 0
-    conclusion_limit = min(cfg.get("conclusion_timeout_s", 120), limit - reserve)
+    conclusion_limit = min(cfg.get("conclusion_timeout_s", 240), limit - reserve)
     st2, out, sid2, stats2, _ = attempt(build_command(
         cfg, paths["agents_file"], sid, kind, resume_turns=cfg.get("conclusion_max_turns", 2)),
         kind.fallback_prompt, conclusion_limit, resume_env)
@@ -382,9 +367,8 @@ def run_all(chunks, prompts, cfg, paths, base_env, deadline) -> List[dict]:
             return _report(_result(chunk["index"], "incomplete", None, _empty_stats(), None,
                                    "deadline"))
         try:
-            attempt_limit = review_attempt_limit(cfg, chunk, limit)
             return _report(run_chunk(chunk, prompt, len(chunks), cfg, paths, base_env,
-                                     min(attempt_limit, left), deadline))
+                                     min(limit, left), deadline))
         except Exception as e:  # one broken chunk must not discard the others
             return _report(_result(chunk["index"], "failed", None, _empty_stats(), None,
                                    "%s: %s" % (type(e).__name__, e)))
