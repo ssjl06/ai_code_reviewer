@@ -241,7 +241,7 @@ All keys are in `config/defaults.json`. Unknown keys are rejected. Override them
 | `chunk_timeout_s` / `fallback_timeout_s` | 3600 / 600 | ceiling per chunk / Korean re-ask, and the conclusion's share. The scheduling limit is `min(chunk_timeout_s, deadline_s / rounds - fallback_timeout_s)`, at least 300 s, where rounds is chunks / `concurrency` rounded up. The common first-attempt cap and time left can reduce this further. The first attempt and the conclusion share one absolute end, limit + `fallback_timeout_s` after the chunk starts and never past the deadline: the conclusion also has a separate total cap of fallback_timeout_s from the end of exploration; unused exploration time is not carried over. Exploring stops `min(5 min, limit / 4)` before that limit, so never at the start (at 225 s of a 300 s limit): the guard denies further exploration, leaving the same session able to answer |
 | `review_attempt_timeout_s` | 3000 | Hard wall-clock cap for every initial review subprocess, regardless of diff size. Set 0 to disable this additional cap. The chunk and overall deadlines can shorten it. Not used for mentions, context, verification, translation or summary. |
 | `conclusion_max_turns` / `submit_max_turns` | 2 / 2 | turn caps for the first conclusion-only resume and the final submit-only retry; both have no exploration tools |
-| `conclusion_timeout_s` / `submit_timeout_s` | 240 / 240 | per-resume wall-clock caps, further bounded by fallback_timeout_s and the absolute deadline; a share is reserved for the last retry |
+| `conclusion_timeout_s` / `submit_timeout_s` | 600 / 240 | per-resume wall-clock caps, not additive. With the full default fallback window, the conclusion gets up to 400 s and leaves at least 200 s for a final submit-only retry |
 | `deadline_s` | 18000 | whole run (300 min; the job's `timeout-minutes` is 360, leaving 60 min for checkout and posting). The deadline-derived upper bound is further shortened by the common first-attempt cap. A chunk is not started with under 60 s left: it ends `incomplete` with `deadline` and the next run reviews it. Korean re-asks run after every chunk has finished, `concurrency` at a time, each limited by `fallback_timeout_s` and by 5 min past the deadline, which leaves 15 min of the job for checkout and posting. Raise both together |
 | `block_severities`, `block_confidence` | critical, major; 80 | what blocks |
 | `min_confidence` | 50 | findings below this are dropped |
@@ -299,10 +299,13 @@ of diff size. With the full budget, the guard stops new exploration calls after
 45 minutes (2700 s), leaving 5 minutes for the model to finish and submit.
 The scheduling limit or remaining deadline can shorten both times. For example,
 with the default settings, 23 chunks get at most 1650 s each and 40 get 685 s.
-If the first attempt cannot submit a result, a resumable session
-gets up to 240 s for the conclusion and, if needed, another 240 s for the final
-submit-only retry. Both retries have no exploration tools and remain subject to the
-existing fallback and overall deadlines. These limits are ceilings, not waits.
+If the first attempt cannot submit a result, a resumable session gets a shared
+600 s fallback window. The runner reserves one third of the available time for
+the final submit-only retry, up to `submit_timeout_s`. With the defaults, the
+conclusion can use up to 400 s of its configured 600 s. If it uses all 400 s,
+the final retry has 200 s left; if the conclusion ends earlier, the retry can
+use up to 240 s. Both retries run without exploration tools, and the overall
+deadline can shorten the window. These limits are ceilings, not waits.
 Legacy `review_small_attempt_timeout_s` and `review_small_max_tokens` in config files
 or CLI overrides are ignored with a warning. Remove them and set only
 `review_attempt_timeout_s` to tune the first attempt for all diffs.
