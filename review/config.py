@@ -30,9 +30,9 @@ def _check_known(defaults: Dict[str, Any], layer: Dict[str, Any]) -> None:
 
 # Keys removed from defaults.json: still accepted in an old config file or override, ignored with a warning.
 _RETIRED_KEYS = {
-    "deny_limit": "deny_repeat_limit / deny_total_limit",
-    "review_small_attempt_timeout_s": "review_attempt_timeout_s",
-    "review_small_max_tokens": "review_attempt_timeout_s",
+    "deny_limit": "use deny_repeat_limit / deny_total_limit",
+    "review_small_attempt_timeout_s": "use review_attempt_timeout_s",
+    "review_small_max_tokens": "remove it (no replacement; the first-attempt timeout no longer depends on chunk size)",
 }
 
 
@@ -40,7 +40,7 @@ def _drop_retired(layer: Dict[str, Any]) -> Dict[str, Any]:
     kept = {}
     for key, value in layer.items():
         if key in _RETIRED_KEYS:
-            print("ai-review: warning: config key %s is no longer used and is ignored; use %s"
+            print("ai-review: warning: config key %s is no longer used and is ignored; %s"
                   % (key, _RETIRED_KEYS[key]), file=sys.stderr, flush=True)
         else:
             kept[key] = value

@@ -306,9 +306,10 @@ conclusion can use up to 400 s of its configured 600 s. If it uses all 400 s,
 the final retry has 200 s left; if the conclusion ends earlier, the retry can
 use up to 240 s. Both retries run without exploration tools, and the overall
 deadline can shorten the window. These limits are ceilings, not waits.
-Legacy `review_small_attempt_timeout_s` and `review_small_max_tokens` in config files
-or CLI overrides are ignored with a warning. Remove them and set only
-`review_attempt_timeout_s` to tune the first attempt for all diffs.
+Both legacy keys are ignored with a warning in config files and CLI overrides.
+Remove `review_small_max_tokens` without replacing it: the first-attempt timeout
+no longer depends on chunk size. Remove `review_small_attempt_timeout_s` and use
+`review_attempt_timeout_s` only if you want to change the timeout for all diffs.
 If essential context or a valid review is missing, the result cannot approve; do not treat a timeout as evidence of complete coverage.
 These are subprocess caps, not a whole-PR latency guarantee (queueing, multiple
 chunks, optional verification and publishing add time).

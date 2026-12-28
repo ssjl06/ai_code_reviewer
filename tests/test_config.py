@@ -56,10 +56,20 @@ class ConfigTest(unittest.TestCase):
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 cfg = load_config(path, legacy)
-        self.assertEqual(cfg["review_attempt_timeout_s"], 900)
+        self.assertEqual(cfg, load_config(overrides={"review_attempt_timeout_s": 900}))
         for key in legacy:
             self.assertNotIn(key, cfg)
-            self.assertEqual(err.getvalue().count(key), 2)
+        warnings = err.getvalue().splitlines()
+        token_warnings = [line for line in warnings if "review_small_max_tokens" in line]
+        timeout_warnings = [line for line in warnings if "review_small_attempt_timeout_s" in line]
+        self.assertEqual((len(token_warnings), len(timeout_warnings)), (2, 2))
+        for message in token_warnings:
+            self.assertIn("remove it", message)
+            self.assertIn("no replacement", message)
+            self.assertNotIn("review_attempt_timeout_s", message)
+            self.assertNotIn("chunk_max_tokens", message)
+        for message in timeout_warnings:
+            self.assertIn("use review_attempt_timeout_s", message)
 
     def test_final_summary_timeout(self):
         self.assertEqual(load_config()["final_summary_timeout_s"], 90)
