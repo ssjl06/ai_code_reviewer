@@ -6,6 +6,7 @@ from unittest import TestCase, mock
 from review import final_summary
 from review.config import load_config
 from review.render import parse_state
+from review.validate import normalize_state
 from tests.test_integration import IntegrationBase, LINE_ONLY_IN_C1
 from tests.test_integration_quality import CALLER, BUG
 
@@ -39,6 +40,33 @@ class FinalSummaryTest(TestCase):
             self.assertEqual(final_summary.generate(review, "full", cfg, ".", ".", {},
                                                      time.monotonic() + 500)["status"], "no_notes")
             run.assert_not_called()
+
+    def test_only_complete_sentences_for_known_unique_issue_ids_are_accepted(self):
+        sentence = "삭제된 토큰 기준의 경고가 시간 제한 키를 대체 설정으로 잘못 안내합니다."
+        rows = [{"id": key, "sentence": value} for key, value in (
+            ("93cc2c0a", sentence), ("unknown", sentence), ("dup", sentence), ("dup", sentence),
+            ("truncated", "기존 config 파일에 이 키와"), ("fragment", "기존 config 파일에 이 키와."),
+            ("long", "가" * 179 + "다."), ("two", sentence + " " + sentence),
+            ("internal", "c1에서 확인했습니다."), ("ellipsis", "기존 설정을... 확인했습니다."),
+            ("newline", "이전 설정을\n확인했습니다."), ("markup", "<b>오류가 있습니다."))]
+        result = {"subtype": "success", "structured_output": {"checks": [sentence], "issue_summaries": rows}}
+        valid = final_summary._extract(result, {r["id"] for r in rows} - {"unknown"})
+        self.assertEqual(valid["issue_summaries"], {"93cc2c0a": sentence})
+        self.assertEqual(valid["checks"], [sentence])
+
+    def test_issue_inputs_include_rechecks_and_preserve_ids_when_details_do_not_fit(self):
+        review = self.review()
+        base = {"file": "a.py", "line": 35, "title": "안내 오류", "severity": "minor"}
+        review["findings"] = [dict(base, id="new", detail="가" * 13000)]
+        review["previous"] = [dict(base, id="93cc2c0a", status="open", excerpt="기존 config 파일에 이 키와",
+                                  note="삭제된 설정과 시간 제한의 단위가 다릅니다."),
+                              dict(base, id="fixed", status="resolved")]
+        items = final_summary._data(review, "incremental")["final_issues"]["items"]
+        by_id = {i["id"]: i for i in items}
+        self.assertEqual(set(by_id), {"new", "93cc2c0a"})
+        self.assertNotIn("detail", by_id["new"])
+        self.assertEqual(by_id["93cc2c0a"]["note"], review["previous"][0]["note"])
+        self.assertEqual(by_id["93cc2c0a"]["previous_excerpt"], review["previous"][0]["excerpt"])
 
     def test_bounded_prompt_keeps_whole_records_and_omission_count(self):
         review = self.review()
@@ -103,11 +131,21 @@ class FinalSummaryIntegrationTest(IntegrationBase):
 
     def test_summary_cannot_erase_an_existing_issue(self):
         self.assertEqual(self.run_online("blocking"), 0)
+        first = self.gh.posted[-1]
+        issue = normalize_state(parse_state(first["body"]))["issues"][0]
+        sentence = "길이가 1인 버퍼에서 두 번째 원소를 읽습니다."
+        self.assertEqual(issue["display_summary"], sentence)
+        self.assertIn(sentence, first["body"].split("<!--")[0])
+        self.assertIn(issue["excerpt"], first["comments"][0]["body"])
+        self.assertNotEqual(issue["excerpt"], sentence)
         self.gh.head = self.add_commit({"src/u.cu": LINE_ONLY_IN_C1 + "\nint next = 1;\n"})
         self.assertEqual(self.run_online("silent"), 0)
         data = json.loads(self.calls()[-1]["stdin"].split("\n", 1)[1])
         self.assertEqual(data["final_issue_counts"]["new"], 0)
         self.assertEqual(data["final_issue_counts"]["previous_open"], 1)
+        self.assertEqual(data["final_issues"]["items"][0]["id"], issue["id"])
+        self.assertEqual(self.snapshot()["final_summary"]["issue_summaries"], {issue["id"]: sentence})
+        self.assertIn(sentence, self.gh.posted[-1]["body"].split("<!--")[0])
         self.assertEqual(self.gh.posted[-1]["event"], "REQUEST_CHANGES")
         self.assertIn("잔여 이슈: 1건", self.gh.posted[-1]["body"])
 

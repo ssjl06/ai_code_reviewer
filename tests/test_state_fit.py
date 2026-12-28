@@ -136,6 +136,11 @@ class FitStateTest(unittest.TestCase):
         self.assertLessEqual(len(state_marker(out)), MARKER_BUDGET)
         self.assertEqual((out["seen"], out["seen_files"]), ({}, {}))
 
+    def test_display_sentences_do_not_displace_existing_ledger_fields(self):
+        st = state_with(open_=4, long_titles=True, seen={"a": "AAAAAA=="})
+        with_prose = dict(st, issues=[dict(i, display_summary="설정에 문제가 있습니다.") for i in st["issues"]])
+        self.assertEqual(fit_state(with_prose, budget=len(state_marker(st))), st)
+
     def test_160_open_blocking_issues_with_long_text_fit(self):
         issues = [dict(issue(i, blocking=True), title="한" * 60, excerpt="설" * 200)
                   for i in range(160)]

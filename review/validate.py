@@ -6,6 +6,7 @@ from typing import Any, Optional
 
 from review.ledger import CLOSED, from_v2
 from review.render import MENTION_KEY
+from review.report import issue_sentence
 
 SEVERITIES = ("critical", "major", "minor", "info")
 CATEGORIES = ("bug", "security", "concurrency", "memory", "performance", "api-misuse",
@@ -133,6 +134,9 @@ def _issue(e: Any) -> Optional[dict]:
            "status": e["status"], "severity": e["severity"], "blocking": e["blocking"],
            "anchor": _text(e, "anchor"), "title": _text(e, "title"),
            "excerpt": _text(e, "excerpt"), "orphan": e.get("orphan") is True}
+    sentence = issue_sentence(e.get("display_summary"))
+    if sentence:
+        out["display_summary"] = sentence
     if isinstance(e.get("via"), str) and e["via"]:
         out["via"] = e["via"]
     return out

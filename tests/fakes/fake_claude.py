@@ -190,8 +190,12 @@ def main():
         elif scn == "summary_hang":
             time.sleep(60)
         else:
+            data = json.loads(stdin.split("\n", 1)[1])
+            summaries = [{"id": i["id"], "sentence": "길이가 1인 버퍼에서 두 번째 원소를 읽습니다."}
+                         for i in data["final_issues"]["items"] if i["file"] == "src/k.cu"]
             result(sid, structured_output={"checks": ["커널 호출 관계와 배열 접근을 확인했다.",
-                                                      "변경 사항의 사용처를 검토했다."]})
+                                                      "변경 사항의 사용처를 검토했다."],
+                                           "issue_summaries": summaries})
         return
     if "pr-verify" in argv and scn not in ("quality", "quality_failed", "quality_forged"):
         # Unrelated review fixtures keep their original findings. The verifier has

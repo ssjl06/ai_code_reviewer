@@ -177,7 +177,7 @@ def _record(i: dict) -> dict:
     e = {k: i.get(k) for k in ISSUE_KEYS}
     e["lo"], e["hi"] = i.get("lo", i["line"]), i.get("hi", i["line"])
     e["anchor"] = i.get("anchor") or ""
-    for k in ("title", "excerpt"):
+    for k in ("title", "excerpt", "display_summary"):
         if i.get(k):
             e[k] = i[k]
     if i.get("orphan"):
@@ -244,6 +244,12 @@ def next_state(head: str, review: dict, scope: dict, chunks: List[dict],
     full = {p for p, c in scope["head_prints"].items() if seen.get(p, Counter()) == c}
     seen_c, seen_files = encode_seen(seen, full=full)
     issues = _issues(review, scope)
+    # Only carry the current run's prose forward. It is not evidence for a future recheck.
+    summaries = (review.get("final_summary") or {}).get("issue_summaries", {})
+    for issue in issues:
+        issue.pop("display_summary", None)
+        if issue["status"] == "open" and issue["id"] in summaries:
+            issue["display_summary"] = summaries[issue["id"]]
     state = {"v": 3, "sha": head, "complete": bool(review["complete"]), "seen": seen_c,
              "seen_files": seen_files,
              "seen_hunks": {p: pack(Counter(k)) for p, k in sorted(hunks.items())},

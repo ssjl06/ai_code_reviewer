@@ -440,6 +440,14 @@ comment is posted only for a new issue. Severity totals and verdicts are derived
 from the ledger, not the LLM's chunk summaries. Zero known remaining issues is
 not proof of complete coverage.
 
+For each remaining issue, the list keeps its ID, location, status and severity.
+The existing PR summary session writes a single Korean sentence explaining the
+issue and its impact or the point still to check. This replaces the title in
+the list, not the detailed finding. If a sentence is missing, malformed, too
+long, or the summary is unavailable, the list uses the original title alone.
+It never appends a sliced recheck note or ledger excerpt. Mention and waiver
+updates can reuse the last stored sentence without another model call.
+
 The Actions artifact open-issues.json retains the unabridged list of issue
 records available at review time (old state markers may already have shortened
 descriptions) and counts; mention/open-issues.json is the most recent successful
@@ -455,8 +463,11 @@ Chunking is an internal context-size and concurrency mechanism. The review body
 presents one PR-level narrative instead of per-chunk excerpts. After quality
 verification, issue deduplication, rechecks and the final verdict, a separate
 no-exploration, no-resume Claude session synthesizes up to four short Korean
-sentences about the reported checks. It receives bounded whole review notes,
-the actual final issue ledger and coverage, not another copy of the diff.
+sentences about the reported checks. In the same call it receives the final
+issue IDs and available details, recheck notes or historical excerpts to
+summarize each remaining issue. The input budget prioritizes issue identities
+over optional details and omits whole fields rather than cutting them. The
+session also receives bounded review notes and coverage, not the diff.
 Its prose is explicitly model-reported; neither the summary nor its failure
 can change the verdict, issue counts, coverage or commit gate. The detailed
 ledger and existing line comments remain authoritative.
@@ -474,7 +485,7 @@ execution counts. Up to eight incomplete files and three whole distinct
 model-reported limitations are shown; additional entries are counted and
 available in `coverage-audit`. Full per-chunk evidence remains in the Actions
 step summary, logs and `open-issues.json`. The latter also includes
-`final_summary` (status and checks); its `summary-audit` log row is available
+`final_summary` (status, checks and any accepted issue sentences by ID); its `summary-audit` log row is available
 on GHES without artifacts. Compact/report markers carry only the consolidated
 previous automatic review evidence; legacy chunk excerpts are not re-rendered
 by later mention/waiver updates. CI and DRY_RUN use the same pipeline.

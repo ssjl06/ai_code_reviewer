@@ -176,8 +176,8 @@ def remaining_summary(issues: list) -> str:
 _ACTIVE_HEAD = "### 현재 잔여 이슈 목록"
 
 
-def remaining_list(issues: list, budget=None) -> str:
-    """Fit whole issue rows, never silently omit rows or split them mid-entry."""
+def remaining_list(issues: list, budget=None, summaries=None) -> str:
+    """Display one sentence per issue, or its title. Raw excerpts are for rechecks only."""
     if not issues:
         return ""
     rows = []
@@ -187,13 +187,13 @@ def remaining_list(issues: list, budget=None) -> str:
         flag = (" · 차단 여부 재확인" if i["status"] == "unclear" else " · 차단") if i.get("blocking") else ""
         if i.get("needs_check"):
             flag += " · 확인 필요"
-        title = " ".join((i.get("title") or "(제목 생략)").split())[:180]
+        key = i.get("id", "-")
+        sentence = (summaries or {}).get(key) if summaries is not None else i.get("display_summary")
+        title = " ".join((i.get("title") or "").split())
+        text = report.issue_sentence(sentence) or (title if 0 < len(title) <= 180 else "(제목 생략)")
         row = "- [%s · %s%s] `%s` `%s:%s` %s" % (
-            severity_label(i.get("severity") or "미분류"), state, flag,
-            i.get("id", "-"), i.get("file", ""), i.get("line", "?"), title)
-        note = " ".join((i.get("note") or i.get("excerpt") or "").split())[:200]
-        if note:
-            row += " — " + note
+            severity_label(i.get("severity") or "미분류"), state, flag, key,
+            i.get("file", ""), i.get("line", "?"), text)
         rows.append(_safe(row))
     result = _ACTIVE_HEAD
     for n, row in enumerate(rows):
@@ -358,7 +358,10 @@ def render_body(review: dict, body_only: list, meta: dict, state: dict) -> str:
         head += _safe("\n\n**이전 자동 검토 (Commit %s · 모델 보고 포함)**\n%s" %
                       (evidence["sha"], coverage.public_brief(evidence["text"])))
     summary = _safe(_summary_section(review))
-    active = remaining_list(issues)
+    summaries = (review.get("final_summary") or {}).get("issue_summaries", {})
+    if cov and not cov.get("chunks"):
+        summaries = None  # A waiver-only update can reuse the stored sentences.
+    active = remaining_list(issues, summaries=summaries)
 
     def build(**kw):
         return [_safe(p) for p in _sections(review, body_only, meta, state, **kw)]
@@ -389,7 +392,7 @@ def render_body(review: dict, body_only: list, meta: dict, state: dict) -> str:
     reserve = len(minimum) + 2 if minimum else 0
     if active:
         limit = max(0, room() - reserve)
-        compact = remaining_list(issues, limit)
+        compact = remaining_list(issues, limit, summaries)
         if len(compact) <= room():
             kept.append(compact)
     if summary and len(summary) + 2 <= room() - reserve:
