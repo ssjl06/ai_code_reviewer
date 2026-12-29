@@ -493,31 +493,13 @@ on GHES without artifacts. Compact/report markers carry only the consolidated
 previous automatic review evidence; legacy chunk excerpts are not re-rendered
 by later mention/waiver updates. CI and DRY_RUN use the same pipeline.
 
-### Developer pre-push review (Claude Code Skill)
-
-Teams can opt in to a project Skill when installing or updating the kit:
-
-```bash
-./install.sh --with-local-review-skill /path/to/target-repo
-```
-
-Commit the installed kit and `.claude/skills/pre-push-review/SKILL.md` in the
-target repository. The default installation does not change `.claude/`; an
-existing different Skill is never silently overwritten (compare it against the
-template before updating). In a developer's Claude Code session:
-
-```
-/pre-push-review origin/main
-```
+### Local review before pushing
 
 Use the actual PR target ref (e.g. `origin/master`), not the feature branch's
 upstream. Fetch the target separately if necessary, commit the intended changes
-locally, and run the review before pushing. No automatic fetch, commit, push,
-GitHub posting or bot PAT is involved. The Skill runs the **same** CLI, chunk
-splitting, large-diff quality policy (shadow/enforce/off), verdict and whole
-remaining-issue ledger as CI, in a separate isolated `claude -p` process,
-not as an ad hoc review in the interactive conversation. Developers without
-Claude Code Skills can run the same entry point directly:
+locally, and run the CLI before pushing. The installer never writes to `.claude/`.
+The CLI uses the same review pipeline as CI without fetching, committing,
+pushing, posting to GitHub or using a bot PAT.
 
 ```bash
 cd /path/to/target-repo/.github/ai-review

@@ -14,7 +14,7 @@ from tests.test_install import InstallBase, git
 class LocalTest(InstallBase):
     def setUp(self):
         super().setUp()
-        self.install("--with-local-review-skill")
+        self.install()
         self.BASE = self.commit("install kit")
         self.write("src/k.cu", "int k(int *p) {\n  return p[1];\n}\n")
         self.HEAD = self.commit("feature")
@@ -183,29 +183,6 @@ class LocalTest(InstallBase):
         self.run_local("silent", base=self.HEAD, code=4)
         self.assertEqual(self.result["event"], "COMMENT")
         self.assertFalse(self.result["approvable"])
-
-
-class SkillInstallTest(InstallBase):
-    def test_opt_in_and_preserves_other_skills(self):
-        path = Path(self.T) / ".claude/skills/pre-push-review/SKILL.md"
-        self.write(".claude/skills/other/SKILL.md", "existing")
-        self.install()
-        self.assertFalse(path.exists())
-        self.install("--with-local-review-skill")
-        original = path.read_text()
-        self.assertIn("review.local", original)
-        self.install("--with-local-review-skill")
-        self.assertEqual(path.read_text(), original)
-        self.assertEqual((path.parents[1] / "other/SKILL.md").read_text(), "existing")
-
-        path.write_text("custom")
-        old_version = (Path(self.kit_dst) / "VERSION").read_text()
-        from tests.test_install import INSTALL
-        p = subprocess.run(["bash", INSTALL, "--with-local-review-skill", self.T],
-                           capture_output=True, text=True)
-        self.assertNotEqual(p.returncode, 0)
-        self.assertEqual(path.read_text(), "custom")
-        self.assertEqual((Path(self.kit_dst) / "VERSION").read_text(), old_version)
 
 
 if __name__ == "__main__":

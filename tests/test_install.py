@@ -66,6 +66,15 @@ class InstallBase(unittest.TestCase):
 
 
 class InstallTest(InstallBase):
+    def test_install_and_update_leave_project_settings_alone(self):
+        self.install()
+        self.assertFalse(os.path.exists(os.path.join(self.T, ".claude")))
+        self.write(".claude/skills/team/SKILL.md", "team-owned")
+        self.install("--force-workflow")
+        self.assertEqual(tree(os.path.join(self.T, ".claude")), {"skills/team/SKILL.md"})
+        with open(os.path.join(self.T, ".claude/skills/team/SKILL.md")) as f:
+            self.assertEqual(f.read(), "team-owned")
+
     def test_layout_update_and_workflow_kept(self):
         before = tree(self.T)
         out = self.install()
