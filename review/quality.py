@@ -40,7 +40,8 @@ def review_chunks(chunks, ctx, scope, cfg, paths, env, head, deadline, run_all):
     if not enabled(manifest, cfg):
         results = run_all(chunks, [build_prompt(c, ctx) for c in chunks], cfg, paths, env, deadline)
         try:
-            selected = [c for c in candidates(results, chunks, scope["changed"], cfg, scope["previous"])
+            selected = [c for c in candidates(results, chunks, scope["changed"], cfg, scope["previous"],
+                                              scope.get("deleted_files"))
                         if high_risk(c, cfg)]
         except Exception as exc:
             audit["candidate_inventory_error"] = type(exc).__name__
@@ -102,7 +103,7 @@ def _verify(results, chunks, scope, shared, ctx, cfg, paths, env, head, deadline
         # candidates in the audit as unverified, rather than reporting zero.
         try:
             inventory = selected if selected is not None else candidates(
-                results, chunks, scope["changed"], cfg, scope["previous"])
+                results, chunks, scope["changed"], cfg, scope["previous"], scope.get("deleted_files"))
             decisions = [{"id": c["id"], "finding": c["finding"], "verification": None,
                           "disposition": "keep_unverified", "suppressed": False}
                          for c in inventory]

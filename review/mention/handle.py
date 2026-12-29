@@ -186,7 +186,7 @@ def _session(ph: Phase, n: int, m: dict, pr: dict, base: str, targets, thread) -
 
 def _plan(ph: Phase, m: dict, out: dict, targets, base: str) -> dict:
     rev = [f for f in parse_unified_diff(diff_text(ph.repo, base, ph.head, merge_base=True))
-           if reviewable(f, ph.cfg)]
+           if f["status"] != "D" and reviewable(f, ph.cfg)]  # new mention findings are HEAD-only
     covered = {f["path"] for f in rev}
     st: Optional[dict] = ph.state
 

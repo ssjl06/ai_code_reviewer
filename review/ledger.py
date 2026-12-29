@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from review.diff_split import parse_unified_diff
+from review.diff_split import parse_unified_diff, review_lines
 from review.fingerprint import fp_line, norm
 from review.previous import _closest
 from review.regions import map_region
@@ -46,6 +46,7 @@ def new_issue(f: dict) -> dict:
             "status": "open", "severity": f["severity"], "blocking": f["blocking"],
             "anchor": f.get("anchor", ""), "title": f["title"],
             "excerpt": (f.get("detail") or "")[:200], "orphan": False,
+            **({"side": f["side"]} if f.get("side") else {}),
             **({"via": f["via"]} if f.get("via") else {})}
 
 
@@ -70,7 +71,7 @@ def moved_lookups(issues: List[dict], u0: Dict[str, dict]) -> List[Tuple[str, st
     that still exists: `advance` searches those files for the lines."""
     out = []
     for i in issues:
-        entry = None if i["orphan"] or _closed(i) else u0.get(i["file"])
+        entry = None if i["orphan"] or _closed(i) or i.get("side") else u0.get(i["file"])
         if entry and not entry["deleted"] and map_region(
                 entry["hunks"], i["line"], i["lo"], i["hi"]) is None:
             out.append((i["file"], entry["path"]))
@@ -113,7 +114,7 @@ def advance(issues: List[dict], u0: Optional[Dict[str, dict]], blobs: Dict[str, 
     for src in issues:
         i = dict(src)
         out.append(i)
-        if i["orphan"]:
+        if i["orphan"] or i.get("side"):
             continue
         if u0 is None:
             _by_anchor(i, blobs)
@@ -215,12 +216,17 @@ def classify(findings: List[dict], issues: List[dict]) -> Tuple[List[dict], List
     - else (only closed ones): a new issue with `near_closed` naming the nearest one.
     An open issue reported resolved in this run still counts as open here."""
     by_id = {i["id"]: i for i in issues}
+    by_side: Dict[Optional[str], List[dict]] = {}
+    for i in issues:
+        by_side.setdefault(i.get("side"), []).append(i)
     new, dups, links = [], [], []
     for f in findings:
+        # The same path and number on opposite sides are not the same evidence.
+        peers = by_side.get(f.get("side"), [])
         ref = by_id.get(f.get("same_as"))
         via = None
-        if ref is not None:
-            top, via, valid = _same_as(f, ref, issues)
+        if ref is not None and ref.get("side") == f.get("side"):
+            top, via, valid = _same_as(f, ref, peers)
             if top is not None:
                 if _closed(top):
                     dups.append(dict(f, dup_of=top["id"]))
@@ -230,7 +236,7 @@ def classify(findings: List[dict], issues: List[dict]) -> Tuple[List[dict], List
                 continue
             if valid:
                 f = dict(f, same_as_ignored=ref["id"])
-        same = next((i for i in issues if not i.get("orphan") and not _closed(i)
+        same = next((i for i in peers if not i.get("orphan") and not _closed(i)
                      and i["file"] == f["file"] and i["line"] == f["line"]
                      and i.get("title") == f.get("title") and _rank(f) >= _rank(i)), None)
         if same is not None:
@@ -238,7 +244,7 @@ def classify(findings: List[dict], issues: List[dict]) -> Tuple[List[dict], List
                           "blocking": bool(f.get("blocking"))})
             continue
         made = dict(f, via=via) if via else f
-        near = [i for i in issues if not i.get("orphan") and i["file"] == f["file"]
+        near = [i for i in peers if not i.get("orphan") and i["file"] == f["file"]
                 and _dist(i, f["line"]) <= NEAR]
         if not near:
             new.append(made)
@@ -260,7 +266,7 @@ def classify(findings: List[dict], issues: List[dict]) -> Tuple[List[dict], List
 
 
 def shown_lines(chunks: List[dict], recheck: Dict[int, List[dict]]) -> Dict[int, Dict[str, Set[int]]]:
-    """Per chunk index and file, the line numbers the model saw: the right-side lines of the
+    """Per chunk index and file, the line numbers the model saw: the review lines of the
     chunk diff plus the numbered lines of its recheck items (`start` is the first line of
     `text`) that were not cut (`cut`): the model did not see the rest of a cut line. A row
     the chunk diff holds cut (the chunk's `cut`, `diff_split.build_chunks`) is not shown by
@@ -271,8 +277,10 @@ def shown_lines(chunks: List[dict], recheck: Dict[int, List[dict]]) -> Dict[int,
         rows = c.get("cut") or {}
         for f in parse_unified_diff(c.get("diff") or ""):
             files.setdefault(f["path"], set()).update(
-                n for n in f["right_lines"] if n not in rows.get(f["path"], ()))
+                n for n in review_lines(f) if n not in rows.get(f["path"], ()))
         for item in recheck.get(c["index"], ()):
+            if item.get("side"):
+                continue  # the deletion is already in the diff, not in a HEAD window
             n = len(item["text"].split("\n"))
             cut = set(item.get("cut") or ())
             files.setdefault(item["file"], set()).update(
@@ -299,7 +307,8 @@ def _window(lines: List[str], p: dict, context: int) -> Tuple[int, int, str, Lis
 
 def assign_recheck(chunks: List[dict], previous: List[dict], blobs: Dict[str, List[str]],
                    cfg: dict) -> Tuple[Dict[int, List[dict]], List[str]]:
-    """Give each issue marked `recheck` (and `pre == "ask"`, not an orphan) the head lines of
+    """For deletion issues use the chunk showing the old line, without a HEAD window.
+    Give other issues marked `recheck` (and `pre == "ask"`, not an orphan) the head lines of
     its region with CONTEXT lines on each side, in the first chunk that holds its file.
     Items are `{"id", "file", "lo", "hi", "start", "text", "cut", "region_cut"}` (`lo`..`hi`
     is the shown range, `start == lo`, `text` has no trailing newline, `cut` the lines cut,
@@ -317,10 +326,21 @@ def assign_recheck(chunks: List[dict], previous: List[dict], blobs: Dict[str, Li
     used: Dict[int, int] = {}
     by_chunk: Dict[int, List[dict]] = {}
     left: List[str] = []
+    shown = shown_lines(chunks, {}) if any(p.get("side") for p in previous) else {}
     for p in sorted(previous, key=lambda p: not p.get("pending")):
+        if not p.get("recheck") or p.get("pre") != "ask" or p.get("orphan"):
+            continue
+        if p.get("side"):
+            holder = next((idx for idx, files in shown.items()
+                           if p["line"] in files.get(p["file"], ())), None)
+            if holder is None:
+                left.append(p["id"])
+            else:
+                by_chunk.setdefault(holder, []).append(
+                    {k: p[k] for k in ("id", "file", "line", "side")})
+            continue
         lines = blobs.get(p["file"])
-        if (not p.get("recheck") or p.get("pre") != "ask" or p.get("orphan")
-                or lines is None):
+        if lines is None:
             continue
         holder = next((c["index"] for c in chunks if p["file"] in c["files"]), None)
         lo, hi, text, cut = _window(lines, p, CONTEXT)

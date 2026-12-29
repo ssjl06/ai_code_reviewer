@@ -17,7 +17,7 @@ from review.quality_audit import emit
 from tests.test_integration_quality import audit_rows
 from review.quality_session import normalize_context, normalize_verification
 from review.quality_evidence import HeadEvidence, changed_excerpt
-from review.quality_verify import _index, apply_decisions, candidates, high_risk
+from review.quality_verify import _index, _prompt, apply_decisions, candidates, high_risk
 
 
 def finding(sev="minor", line=1, **kwargs):
@@ -139,6 +139,19 @@ class QualityTest(unittest.TestCase):
                   "severity": "major", "status": "open"}]
         cs = candidates(rs, self.chunks, self.changed, self.cfg, prior)
         self.assertEqual([c["id"] for c in cs], ["c1-f2"])
+
+    def test_whole_file_deletion_uses_old_diff_not_head_evidence(self):
+        deleted = {"status": "D", "text": "deleted file mode 100644\n@@ -1,100 +0,0 @@\n"
+                   + "".join("-def_%d\n" % n for n in range(1, 101))}
+        f = finding("major", line=85)
+        cs = candidates([result([f])], self.chunks, {"a.c": {85}}, self.cfg,
+                        [dict(f, id="old", status="open", pre="resolved")], {"a.c": "LEFT"})
+        prompt = _prompt(cs, "", {}, {"a.c": deleted}, {})
+        self.assertIn('"side": "LEFT"', prompt)
+        self.assertIn('"head_lines": []', prompt)
+        self.assertIn("-def_85", prompt)
+        self.assertNotIn("-def_1\\n", prompt)
+        self.assertNotIn("-def_100", prompt)
 
     def test_unchanged_caller_evidence_is_read_from_pinned_commit(self):
         with tempfile.TemporaryDirectory() as repo:

@@ -49,7 +49,8 @@ def review(repo, base, head, prev, cfg=CFG, finds=(), reports=()):
     rv = merge(results, cfg, s["previous"], s["changed"], s["reviewable"] == 0,
                skipped=skipped, anchor=anchor_of(s["blobs"]), truncated=cut,
                chunk_files={c["index"]: c["files"] for c in chunks}, closed=s["closed"],
-               cut=set(s["cut_files"]) | {p for c in chunks for p in c["cut"]})
+               cut=set(s["cut_files"]) | {p for c in chunks for p in c["cut"]},
+               deleted_files=s["deleted_files"])
     st = next_state(head, rv, s, chunks, results)
     return s, chunks, rv, normalize_state(json.loads(json.dumps(st)))
 

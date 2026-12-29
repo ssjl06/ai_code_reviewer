@@ -9,22 +9,26 @@ from review.gitutil import git
 
 MAX_BLOB_BYTES = 512 * 1024
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_OLD_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 
 
 def changed_excerpt(file, line):
     """Nearby original PR diff (before and after, including deletion anchors).
 
     A candidate can be in a very large hunk: include a small row window around
-    its head-side line rather than handing the verifier the entire chunk again.
+    its review line rather than handing the verifier the entire chunk again.
     The full diff remains accessible through the read-only git tools.
     """
     if not file:
         return ""
-    _, hunks = split_hunks(file["text"])
+    header, hunks = split_hunks(file["text"])
+    deleted = file.get("status") == "D"
+    if deleted and not hunks:
+        return header[:500]
     best = None
     for h in hunks:
         header = h.split("\n", 1)[0]
-        m = _HUNK.match(header)
+        m = (_OLD_HUNK if deleted else _HUNK).match(header)
         if not m:
             continue
         start, count = int(m[1]), int(m[2] or 1)
@@ -44,7 +48,7 @@ def changed_excerpt(file, line):
             d = abs(current - line)
             if d < closest:
                 closest, middle = d, i
-        if row.startswith(("+", " ")):
+        if row.startswith(("-" if deleted else "+", " ")):
             current += 1
     lo, hi = max(1, middle - 8), min(len(rows), middle + 9)
     excerpt = [rows[0][:240]]

@@ -176,6 +176,13 @@ def remaining_summary(issues: list) -> str:
 _ACTIVE_HEAD = "### 현재 잔여 이슈 목록"
 
 
+def _location(i: dict) -> str:
+    path = i.get("file", "")
+    if i.get("side") == "FILE":
+        return path + " (파일 삭제)"
+    return "%s:%s%s" % (path, i.get("line", "?"), " (삭제 전)" if i.get("side") == "LEFT" else "")
+
+
 def remaining_list(issues: list, budget=None, summaries=None) -> str:
     """Display one sentence per issue, or its title. Raw excerpts are for rechecks only."""
     if not issues:
@@ -191,9 +198,9 @@ def remaining_list(issues: list, budget=None, summaries=None) -> str:
         sentence = (summaries or {}).get(key) if summaries is not None else i.get("display_summary")
         title = " ".join((i.get("title") or "").split())
         text = report.issue_sentence(sentence) or (title if 0 < len(title) <= 180 else "(제목 생략)")
-        row = "- [%s · %s%s] `%s` `%s:%s` %s" % (
+        row = "- [%s · %s%s] `%s` `%s` %s" % (
             severity_label(i.get("severity") or "미분류"), state, flag, key,
-            i.get("file", ""), i.get("line", "?"), text)
+            _location(i), text)
         rows.append(_safe(row))
     result = _ACTIVE_HEAD
     for n, row in enumerate(rows):
@@ -235,7 +242,7 @@ def _folded_section(folded: list, shown: int = FOLDED_MAX) -> str:
         dup = f["dup_of"]
         where = dup if dup.startswith("이번 실행") else "이슈 " + dup
         detail = " ".join((f.get("detail") or "").split())[:FOLDED_DETAIL]
-        lines.append("- `%s:%s` %s %s → %s: %s" % (f["file"], f["line"],
+        lines.append("- `%s` %s %s → %s: %s" % (_location(f),
                                                   severity_label(f.get("severity")),
                                                   f.get("title") or "(제목 생략)", where, detail))
     if len(ordered) > shown:
@@ -255,7 +262,7 @@ def _sections(review: dict, body_only: list, meta: dict, state: dict = None,
         if short_prev and resolved:
             lines.append("외 %d건 (해결 목록 생략)" % len(resolved))
         elif not short_prev:
-            lines += ["- ✅ 해결 `%s:%s` %s%s" % (p["file"], p["line"],
+            lines += ["- ✅ 해결 `%s` %s%s" % (_location(p),
                        p.get("title") or "(제목 생략)", " — " + p["note"] if p.get("note") else "")
                       for p in resolved]
         secs.append(_PREV_HEAD + "\n" + "\n".join(lines))
@@ -271,13 +278,13 @@ def _sections(review: dict, body_only: list, meta: dict, state: dict = None,
     check = [f for f in review["findings"] if f.get("needs_check")]
     if check:
         secs.append("### 확인 필요 (confidence < %d)\n" % review.get("block_confidence", 80) + "\n".join(
-            "- `%s:%s` %s%s" % (f["file"], f["line"], f["title"],
+            "- `%s` %s%s" % (_location(f), f["title"],
                                 " (이슈 %s 근처)" % f["near_closed"] if f.get("near_closed") else "")
             for f in check))
     if body_only:
         heading = "### 이번 신규 지적 (상세)" if meta.get("publish_mode") in ("report", "compact") else "### inline으로 달 수 없는 지적"
         secs.append(heading + "\n" + "\n\n".join(
-            "`%s:%s`\n%s" % (f["file"], f["line"], render_inline(f)) for f in body_only))
+            "`%s`\n%s" % (_location(f), render_inline(f)) for f in body_only))
     quality = review.get("quality") or {}
     if quality.get("suppressed"):
         secs.append("근거 검증으로 새 지적 후보 %d건 제외 (실행 로그 quality-audit 및 quality.json에 기록)" % quality["suppressed"])

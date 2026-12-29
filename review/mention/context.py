@@ -19,7 +19,7 @@ from review import rules
 from review.gitutil import GitError, git, read_blobs
 from review.ledger import CLOSED
 from review.prompt import KOREAN_RULE, _fence, _safe_title
-from review.render import _safe, parse_issue_marker
+from review.render import _location, _safe, parse_issue_marker
 
 NO_ISSUES = "열린 이슈가 없습니다."
 UNREADABLE = "코드를 읽을 수 없음"
@@ -56,7 +56,7 @@ def _thread_issue(root: dict, issues: List[dict]) -> Optional[dict]:
     if not head:
         return None
     for i in issues:
-        if i.get("file") == root.get("path") and i.get("line") == line \
+        if not i.get("side") and i.get("file") == root.get("path") and i.get("line") == line \
                 and i.get("title") and head.group(1) in (i["title"], _safe(i["title"])):
             return i
     return None
@@ -86,7 +86,7 @@ def targets(m: dict, thread: List[dict], issues: List[dict], bot: str) -> List[d
 
 
 def issue_line(i: dict) -> str:
-    return "`%s` `%s:%s` %s" % (i["id"], i.get("file"), i.get("line"), _safe_title(i.get("title", "")))
+    return "`%s` `%s` %s" % (i["id"], _location(i), _safe_title(i.get("title", "")))
 
 
 def no_target_reply(issues: List[dict], bot: str) -> str:
@@ -196,7 +196,8 @@ def build_prompt(m: dict, ctx: Dict[str, Any]) -> str:
     tg = ctx.get("targets") or []
     if tg:
         for i in tg:
-            out += _data("이슈 %s" % i["id"], json.dumps({k: i.get(k) for k in _ID_KEYS},
+            out += _data("이슈 %s" % i["id"], json.dumps({k: i.get(k) for k in _ID_KEYS}
+                                                       | ({"side": i["side"]} if i.get("side") else {}),
                                                         ensure_ascii=False, indent=1), "json")
     else:
         out.append("(없음)")

@@ -56,7 +56,7 @@ def _waived_twin(f: dict, issues: List[dict]) -> Optional[dict]:
     line in its span. (A resolved one is registered again: the defect came back.)"""
     fid = finding_id(f)
     for i in issues:
-        if i.get("status") == "waived" and (i["id"] == fid or (
+        if not i.get("side") and i.get("status") == "waived" and (i["id"] == fid or (
                 i["file"] == f["file"] and i.get("title") == f["title"]
                 and i.get("lo", i["line"]) <= f["line"] <= i.get("hi", i["line"]))):
             return i

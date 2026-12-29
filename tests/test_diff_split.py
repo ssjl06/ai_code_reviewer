@@ -70,14 +70,19 @@ class DiffSplitTest(unittest.TestCase):
         self.assertEqual(estimate_tokens("x" * 7), 2)
         self.assertEqual(estimate_tokens("x" * 8), 3)
 
-    def test_excluded_deleted_binary_not_chunked(self):
+    def test_deleted_text_is_chunked_but_excluded_and_binary_files_are_not(self):
         chunks, skipped, cut = build_chunks(parse_unified_diff(SAMPLE), CFG)
         self.assertEqual(cut, [])
         names = [p for c in chunks for p in c["files"]]
-        for bad in ("vendor/z.c", "old.py", "img.png"):
+        for bad in ("vendor/z.c", "img.png"):
             self.assertNotIn(bad, names)
+        self.assertIn("old.py", names)
+        self.assertIn("-print(2)", chunks[0]["diff"])
         self.assertIn("src/k.cu", chunks[0]["files"])
         self.assertEqual(skipped, [])
+        excluded_diff = SAMPLE.replace("old.py", "vendor/old.py")
+        filtered, _, _ = build_chunks(parse_unified_diff(excluded_diff), CFG)
+        self.assertNotIn("vendor/old.py", {p for c in filtered for p in c["files"]})
 
     def test_chunk_limit_and_cap(self):
         cfg = dict(CFG, chunk_max_tokens=1000, max_chunks=2)

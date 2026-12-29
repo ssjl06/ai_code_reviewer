@@ -91,7 +91,8 @@ def _bounded(rows, budget):
 
 def _issue_inputs(issues):
     """Fit identities first, then add complete evidence fields without slicing text."""
-    rows = [{k: i.get(k) for k in ("id", "file", "line", "title", "status", "source")} for i in issues]
+    rows = [{k: i.get(k) for k in ("id", "file", "line", "title", "status", "source", "side")
+             if k != "side" or i.get("side")} for i in issues]
     selected = _bounded(rows, ISSUE_BUDGET)
     by_id = {i.get("id"): i for i in issues}
     remaining = ISSUE_BUDGET - sum(len(json.dumps(row, ensure_ascii=False)) + 2
