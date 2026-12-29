@@ -17,7 +17,9 @@ class CappedProgressTest(unittest.TestCase):
         """Loop `review()` on one head until unchanged; every sub-hunk must be sent once."""
         r = Repo(self)
         base = r.commit({name: base_text})
-        head = r.commit({name: text})
+        if text is None:
+            r.git("rm", "-q", name)
+        head = r.commit({name: text} if text is not None else {})
         f = parse_unified_diff(diff_text(r.d, base, head, merge_base=True))[0]
         subs = [h.split("\n", 1)[0] for h in _hunks(f, int(cfg["chunk_max_tokens"] * 3.5))[1]]
         runs = math.ceil(len(subs) / cfg["max_chunks"]) + 1
@@ -26,6 +28,8 @@ class CappedProgressTest(unittest.TestCase):
             s, chunks, rv, st = review(r, base, head, prev, cfg)
             if s["mode"] == "unchanged":
                 break
+            if n < runs - 1:
+                self.assertEqual(rv["event"], "COMMENT")
             first = hunk_heads(chunks)[0]
             self.assertNotEqual(first, last, "run %d repeats the previous run" % n)
             sent.update(hunk_heads(chunks))
@@ -41,6 +45,9 @@ class CappedProgressTest(unittest.TestCase):
 
     def test_identical_deletions_capped(self):
         self._loop("keep\n", SMALL, base_text="keep\n" + "  0, 0, 0, 0,\n" * 1000)
+
+    def test_entire_file_of_identical_lines_deleted_capped(self):
+        self._loop(None, SMALL, base_text="  0, 0, 0, 0,\n" * 1000)
 
     def test_oversized_unique_lines(self):
         self._loop("".join("int v%d = %d;\n" % (i, i) for i in range(30000)), dict(CFG, max_chunks=6))

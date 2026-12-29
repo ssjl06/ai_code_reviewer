@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from typing import Any, Dict, List, Optional, Set
 
-from review.diff_split import excluded, line_map, parse_unified_diff, reviewable
+from review.diff_split import excluded, parse_unified_diff, review_lines, reviewable
 from review.fingerprint import decode_hunks, decode_seen, encode_seen, pack, unpack, whole_hash
 from review.gitutil import changed_paths, diff_text, diff_u0, read_blobs, renames_between
 from review.hunks import cut_prints, near_hunks, select_file
@@ -66,7 +66,11 @@ def determine(repo: str, base: str, head: str, prev: Optional[dict], cfg: dict) 
     a chunk that are still in the head (by head path, renames followed like the seen-set),
     `cut_files` their files: a gap that never approves (`aggregate.merge`)."""
     pr_files = parse_unified_diff(diff_text(repo, base, head, merge_base=True))
+    rev = [f for f in pr_files if reviewable(f, cfg)]
+    deleted_files = {f["path"]: "LEFT" if f["left_lines"] else "FILE"
+                     for f in rev if f["status"] == "D"}
     out: Dict[str, Any] = {"mode": "unchanged", "range": "%s...%s" % (base[:7], head[:7]),
+                           "deleted_files": deleted_files,
                            "targets": [], "pr_files": pr_files, "reviewable": 0, "changed": {},
                            "added": {}, "deleted": {}, "blobs": {}, "head_prints": {},
                            "prev_seen": {}, "previous": [], "hunk_keys": {}, "prior": {},
@@ -75,24 +79,27 @@ def determine(repo: str, base: str, head: str, prev: Optional[dict], cfg: dict) 
                            "prev_cut": {}, "cut_files": sorted((prev or {}).get("cut") or {})}
     pending = list((prev or {}).get("recheck_pending") or [])
     settle = bool(prev and prev["sha"] == head and prev["complete"] and not pending)
+    # Older kits could mark a head complete without reviewing any deleted files.
+    if settle and deleted_files:
+        tracked = set(prev.get("seen") or {}) | set(prev.get("seen_files") or {})
+        settle = set(deleted_files) <= tracked
     if settle and not prev.get("waived_now"):
         return out
     live = {f["path"] for f in pr_files if f["status"] != "D"}
     reverted = {f["path"] for f in pr_files if _no_hunks(f)}
     gone = {f["path"] for f in pr_files if f["status"] == "D"}
-    rev = [f for f in pr_files if reviewable(f, cfg)]
     stored = (prev or {}).get("issues") or []
     names = {} if settle else _path_map(repo, prev, head, pr_files, stored)
     moved, weak = (stored, False) if settle else _advance(repo, head, prev, stored, names)
     opened = [i for i in moved if i["status"] not in CLOSED]
-    closed = [dict(i, orphan=True) if i["file"] not in live else i
+    closed = [dict(i, orphan=True) if i["file"] not in (gone if i.get("side") else live) else i
               for i in moved if i["status"] in CLOSED]
     if settle:  # a new waiver on a head that was fully reviewed: only the verdict changes
         out.update(mode="settle", reviewable=len(rev), closed=closed,
                    previous=annotate(opened, live, set(), gone, reverted=reverted))
         return out
-    want = [f["path"] for f in rev]
-    want += [p for p in dict.fromkeys(i["file"] for i in opened) if p not in want]
+    want = [f["path"] for f in rev if f["status"] != "D"]
+    want += [p for p in dict.fromkeys(i["file"] for i in opened) if p not in want and p not in gone]
     blobs = read_blobs(repo, head, want)
     seen, whole = decode_seen(prev)
     done = decode_hunks(prev)
@@ -124,7 +131,7 @@ def determine(repo: str, base: str, head: str, prev: Optional[dict], cfg: dict) 
     lost = {i["id"] for i in opened if weak and not i["orphan"]
             and _closest(blobs.get(i["file"], []), i.get("anchor") or "", i["line"]) is None}
     previous = annotate(opened, live, tpaths, gone, lost, weak, reverted)
-    changed = line_map(targets, "right_lines") if prev is None else {
+    changed = {t["path"]: set(review_lines(t)) for t in targets} if prev is None else {
         p: out["added"][p] | out["deleted"][p] for p in tpaths}
     moved_head = bool(prev and prev["sha"] != head)
     touched = changed_paths(repo, prev["sha"], head) if moved_head else None
@@ -177,7 +184,7 @@ def _record(i: dict) -> dict:
     e = {k: i.get(k) for k in ISSUE_KEYS}
     e["lo"], e["hi"] = i.get("lo", i["line"]), i.get("hi", i["line"])
     e["anchor"] = i.get("anchor") or ""
-    for k in ("title", "excerpt", "display_summary"):
+    for k in ("title", "excerpt", "display_summary", "side"):
         if i.get(k):
             e[k] = i[k]
     if i.get("orphan"):

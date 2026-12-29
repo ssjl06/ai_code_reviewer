@@ -32,8 +32,9 @@ class MovedGenericAnchorTest(unittest.TestCase):
         self.assertNotEqual(s["mode"], "unchanged")
         self.assertEqual([(p["file"], p["line"], p["pre"], p["located"], p.get("moved"))
                           for p in s["previous"]], [("k.cu", 4, "resolved", False, None)])
-        self.assertEqual(s["targets"], [])
-        self.assertEqual(hunk_heads(chunks), [])
+        # The old finding is resolved, but deleting the file can introduce a new defect.
+        self.assertEqual([f["path"] for f in s["targets"]], ["k.cu"])
+        self.assertEqual(hunk_heads(chunks), ["@@ -1 +0,0 @@"])
         self.assertEqual(rv["event"], "APPROVE")
         self.assertEqual([(p["status"], p["note"]) for p in rv["previous"]],
                          [("resolved", "파일이 삭제됨")])
@@ -48,6 +49,21 @@ class MovedGenericAnchorTest(unittest.TestCase):
                               reports=[(fid, "resolved")])
         self.assertEqual(rv["event"], "APPROVE")
         self.assertEqual([i["status"] for i in st["issues"]], ["resolved"])
+
+    def test_a_new_deletion_issue_cannot_link_to_a_vanished_head_line(self):
+        r = Repo(self)
+        base = r.commit({"k.cu": K})
+        head = r.commit({"k.cu": K.replace("int k5 = 5;", "int k5 = *null;")})
+        _, _, _, state = review(r, base, head, None, finds=[bad("k.cu", 6)])
+        old = state["issues"][0]["id"]
+        r.git("rm", "-q", "k.cu")
+        _, _, rv, state = review(r, base, r.commit({}), state,
+                                  finds=[dict(bad("k.cu", 6), same_as=old)],
+                                  reports=[(old, "open")])
+        self.assertEqual(rv["event"], "REQUEST_CHANGES")
+        self.assertEqual([(i.get("side"), i["status"]) for i in state["issues"]],
+                         [("LEFT", "open"), (None, "resolved")])
+        self.assertNotEqual(state["issues"][0]["id"], old)
 
 
 class MovedIntoTargetTest(unittest.TestCase):

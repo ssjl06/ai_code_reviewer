@@ -134,6 +134,8 @@ def _issue(e: Any) -> Optional[dict]:
            "status": e["status"], "severity": e["severity"], "blocking": e["blocking"],
            "anchor": _text(e, "anchor"), "title": _text(e, "title"),
            "excerpt": _text(e, "excerpt"), "orphan": e.get("orphan") is True}
+    if e.get("side") in ("LEFT", "FILE"):
+        out["side"] = e["side"]
     sentence = issue_sentence(e.get("display_summary"))
     if sentence:
         out["display_summary"] = sentence
@@ -142,13 +144,18 @@ def _issue(e: Any) -> Optional[dict]:
     return out
 
 
+_SIDE_CODE = {"LEFT": "L", "FILE": "F"}
+_SIDE_BY_CODE = {v: k for k, v in _SIDE_CODE.items()}
+
+
 def compact_issue(i: dict) -> str:
-    """`<id>:<line>:<lo>:<hi>:<s><v>` of a closed issue, then `:<via>` when it has one; an
+    """`<id>:<line>:<lo>:<hi>:<s><v>[side]` of a closed issue, then `:<via>` when it has one; an
     orphan has lo and hi 0."""
     orphan = bool(i.get("orphan"))
-    return "%s:%d:%d:%d:%s%s%s" % (
+    return "%s:%d:%d:%d:%s%s%s%s" % (
         i["id"], i["line"], 0 if orphan else max(1, i["lo"]), 0 if orphan else max(1, i["hi"]),
         "r" if i["status"] == "resolved" else "w", _SEV_CODE.get(i["severity"], "n"),
+        _SIDE_CODE.get(i.get("side"), ""),
         ":" + i["via"] if i.get("via") else "")
 
 
@@ -156,7 +163,10 @@ def expand_issue(path: str, token: str) -> Optional[dict]:
     """Inverse of `compact_issue` (5 fields, or 6 with `via`); display fields come back empty
     and `blocking` False."""
     parts = token.split(":")
-    if len(parts) not in (5, 6) or len(parts[4]) != 2 or not parts[0] or not parts[-1]:
+    if len(parts) not in (5, 6) or len(parts[4]) < 2 or not parts[0] or not parts[-1]:
+        return None
+    side = parts[4][2:]
+    if side and side not in _SIDE_BY_CODE:
         return None
     status, sev = _CLOSED_CODE.get(parts[4][0]), _SEV_BY_CODE.get(parts[4][1])
     try:
@@ -169,6 +179,7 @@ def expand_issue(path: str, token: str) -> Optional[dict]:
     return {"id": parts[0], "file": path, "line": line, "lo": line if orphan else lo,
             "hi": line if orphan else hi, "status": status, "severity": sev, "blocking": False,
             "anchor": "", "title": "", "excerpt": "", "orphan": orphan,
+            **({"side": _SIDE_BY_CODE[side]} if side else {}),
             **({"via": parts[5]} if len(parts) == 6 else {})}
 
 

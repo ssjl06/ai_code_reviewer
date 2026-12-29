@@ -31,6 +31,11 @@ def fp_removed(lines: List[str], pos: int, text: str) -> bytes:
     return _sha4("-\n" + _at(lines, pos - 1) + "\n" + norm(text) + "\n" + _at(lines, pos))
 
 
+def fp_deleted_file(line: int, text: str) -> bytes:
+    """No head context exists. Separate whole-file deletions from in-file removals."""
+    return _sha4("D\n%d\n%s" % (line, norm(text)))
+
+
 def anchor_line(lines: List[str], pos: int) -> int:
     return pos if pos <= len(lines) else max(len(lines), 1)
 

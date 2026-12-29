@@ -32,7 +32,12 @@ def annotate(issues: List[dict], live: Set[str], targets: Set[str],
     out = []
     for i in issues:
         e = dict(i)
-        if e["file"] in reverted:
+        if e.get("side") and e["file"] in gone:
+            # The old-side location is the cause of the issue, not a vanished head line.
+            e.update(pre="ask" if e["file"] in targets else "open", located=True, orphan=False)
+        elif e.get("side") and (e["file"] in live or not weak):
+            e.update(pre="resolved", located=False, orphan=False, note="파일 삭제가 취소됨")
+        elif e["file"] in reverted:
             e.update(pre="resolved", located=False, orphan=False, note=REVERTED_NOTE)
         elif e["file"] not in live and weak:
             e.update(pre="ask", located=False, orphan=False)

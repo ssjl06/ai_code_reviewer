@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Set, Tuple
 MARKER = "\n[truncated by ai-review]\n"
 ROW_CUT = " …[ai-review: 줄이 너무 길어 잘림]"  # a row cut to fit a chunk (`_units`)
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+_OLD_START = re.compile(r"^@@ -(\d+)")
 SRC_EXT = {".c", ".cc", ".cpp", ".cu", ".cuh", ".h", ".hpp", ".py", ".go", ".rs",
            ".java", ".js", ".ts", ".tsx", ".jsx", ".sh", ".cs", ".kt", ".swift"}
 DOC_EXT = {".md", ".rst", ".txt", ".adoc"}
@@ -66,17 +67,21 @@ def _parse_one(text: str) -> dict:
     lines = text.split("\n")
     old, new = _git_line_paths(lines[0][len("diff --git "):])
     status, binary, added, right, nl = "M", False, [], [], 0
-    in_hunk = False
+    left, old_line, in_hunk = [], 0, False
     for ln in lines[1:]:
         if in_hunk and not ln.startswith("@@"):
             if ln.startswith("+"):
                 added.append(nl); right.append(nl); nl += 1
             elif ln.startswith(" "):
                 right.append(nl); nl += 1
+            elif ln.startswith("-") and status == "D":
+                left.append(old_line)
+                old_line += 1
             continue
         m = HUNK_RE.match(ln)
         if m:
             in_hunk, nl = True, int(m.group(1))
+            old_line = int(_OLD_START.match(ln).group(1))
         elif ln.startswith("new file mode"):
             status = "A"
         elif ln.startswith("deleted file mode"):
@@ -90,7 +95,7 @@ def _parse_one(text: str) -> dict:
     path = old if status == "D" else new
     return {"path": path, "old_path": old if status == "R" else None,
             "status": status, "binary": binary, "text": text,
-            "added_lines": added, "right_lines": right}
+            "added_lines": added, "right_lines": right, "left_lines": left}
 
 
 def parse_unified_diff(text: str) -> List[dict]:
@@ -123,9 +128,9 @@ def split_hunks(text: str) -> Tuple[str, List[str]]:
     return pieces[0], pieces[1:]
 
 
-def _cut_row(header: str, h: str, limit: int) -> Optional[Tuple[str, int]]:
+def _cut_row(header: str, h: str, limit: int, deleted: bool = False) -> Optional[Tuple[str, int]]:
     """A hunk of one content row (plus an optional `\\ No newline` row) over the limit, with
-    the row cut to fit (its prefix kept, ROW_CUT marks the cut): `(hunk, new-side line)`.
+    the row cut to fit (its prefix kept, ROW_CUT marks the cut): `(hunk, review line)`.
     None for any other hunk."""
     rows = h.split("\n")
     body = rows[1:-1] if rows[-1] == "" else rows[1:]
@@ -137,12 +142,13 @@ def _cut_row(header: str, h: str, limit: int) -> Optional[Tuple[str, int]]:
     rest = sum(len(r) + 1 for i, r in enumerate(body) if i != k)
     room = int(limit * 3.5) - len(header) - len(rows[0]) - 1 - rest - len(ROW_CUT) - 1
     body[k] = body[k][:max(room, 1)] + ROW_CUT
-    return rows[0] + "\n" + "".join(r + "\n" for r in body), int(m.group(1))
+    line = _OLD_START.match(rows[0]) if deleted else m
+    return rows[0] + "\n" + "".join(r + "\n" for r in body), int(line.group(1))
 
 
 def _units(f: dict, limit: int) -> List[Tuple[str, str, str, Optional[int]]]:
     """`(path, unit, full unit, cut line)`: a hunk over the limit with one row is kept with
-    the row cut (`full unit` holds it whole, `cut line` is its new-side line); any other
+    the row cut (`full unit` holds it whole, `cut line` is its review line); any other
     hunk over the limit is cut at a row boundary and ends with MARKER."""
     text = f["text"] if f["text"].endswith("\n") else f["text"] + "\n"
     if estimate_tokens(text) <= limit:
@@ -152,7 +158,7 @@ def _units(f: dict, limit: int) -> List[Tuple[str, str, str, Optional[int]]]:
     for h in hunks or [""]:
         unit, full, line = header + h, header + h, None
         if estimate_tokens(unit) > limit:
-            row = _cut_row(header, h, limit)
+            row = _cut_row(header, h, limit, f["status"] == "D")
             if row is not None:
                 unit, line = header + row[0], row[1]
             else:
@@ -176,12 +182,20 @@ def excluded(path: str, cfg: dict) -> bool:
 
 
 def reviewable(f: dict, cfg: dict) -> bool:
-    return not f["binary"] and f["status"] != "D" and not excluded(f["path"], cfg)
+    return not f["binary"] and not excluded(f["path"], cfg)
+
+
+def review_lines(f: dict) -> List[int]:
+    """A deleted file has only old-side lines. For an empty file use 1 as a file-level
+    reference in the model schema, never as a GitHub line number."""
+    if f["status"] == "D":
+        return f["left_lines"] or [1]
+    return f["right_lines"]
 
 
 def build_chunks(files: List[dict], cfg: dict) -> Tuple[List[dict], List[str], List[str]]:
     """(chunks, skipped paths, truncated paths: cut as a last resort -> review incomplete).
-    Each chunk has `cut`, `{path: [new-side lines of rows cut to fit]}` (`_units`), and, when
+    Each chunk has `cut`, `{path: [review lines of rows cut to fit]}` (`_units`), and, when
     that is not empty, `full_diff`: the diff with those rows whole, for fingerprints."""
     limit = cfg["chunk_max_tokens"]
     targets = [f for f in files if reviewable(f, cfg)]

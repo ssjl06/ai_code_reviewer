@@ -274,7 +274,8 @@ def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, descri
         ctx = {"chunk_total": len(chunks), "mode": scope["mode"], "range": scope["range"],
                "pr_title": title, "pr_description": description, "previous": previous, "ledger": ledger, "orphans": orphans,
                "recheck": recheck,
-               "added": scope["added"], "deleted": scope["deleted"], "explore_budget": cfg["explore_budget"]}
+               "added": scope["added"], "deleted": scope["deleted"],
+               "deleted_files": scope["deleted_files"], "explore_budget": cfg["explore_budget"]}
         ctx["rules"] = _chunk_rules(repo, chunks, cfg)
         paths = {"repo": repo, "work": out_dir,
                  "agents_file": write_agents_file(AGENT_MD, out_dir),
@@ -285,7 +286,8 @@ def _review(args, env, cfg, t0, deadline, out_dir, repo, gh, head, title, descri
                    skipped=skipped, anchor=anchor_of(scope["blobs"]), truncated=truncated,
                    chunk_files={c["index"]: c["files"] for c in chunks},
                    closed=scope["closed"], shown=shown_lines(chunks, recheck),
-                   recheck_only=only, left_out=left_out, cut=_cut_files(scope, chunks))
+                   recheck_only=only, left_out=left_out, cut=_cut_files(scope, chunks),
+                   deleted_files=scope["deleted_files"])
     review["coverage"] = coverage.summarize(scope, chunks, results, review)
     if quality.get("enabled"):
         review["quality"] = {k: quality[k] for k in ("mode", "suppressed", "would_suppress") if k in quality}

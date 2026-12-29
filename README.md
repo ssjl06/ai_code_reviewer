@@ -14,6 +14,11 @@ and are written in Korean.
 - **Content-based incremental review.** Later pushes review only lines not reviewed before.
   Squash, rebase, force-push and merging main cost no LLM call. Earlier findings follow their
   code and are re-checked.
+- **Whole-file deletions are reviewed.** A deleted text file is a target even when
+  the PR adds no lines. The reviewer checks what the removal breaks in the current
+  checkout, such as a remaining caller or build entry. Deletion findings use the
+  old line number in the review body, not an inline comment on a missing HEAD line.
+  Binary files and excluded paths remain out of scope.
 - **Bounded cost.** The diff is split into chunks, with up to 3 `claude` sessions in parallel.
   Each session has a 60-turn limit and a tool budget, and the chunks must finish within
   300 minutes, Korean re-asks within 5 more (job limit 360 minutes). A chunk gets

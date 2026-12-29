@@ -41,7 +41,7 @@ def _resolve_path(f: dict, own: Set[str], known: Optional[Set[str]],
 
 
 def _collect(results: List[dict], cfg: dict, changed: Optional[Dict[str, Set[int]]],
-             chunk_files=None):
+             chunk_files=None, deleted_files=None, shown=None):
     """Paths resolve against the reporting chunk's own files first (a literal `b/x` and `x`
     may sit in different chunks), then against the whole PR."""
     known = set(changed) if changed is not None else (
@@ -54,11 +54,17 @@ def _collect(results: List[dict], cfg: dict, changed: Optional[Dict[str, Set[int
         for raw in r["output"].get("findings", []):
             f = dict(raw)
             f["file"] = _resolve_path(f, own, known, changed)
+            side = (deleted_files or {}).get(f["file"])
             if f.get("confidence", 0) < cfg["min_confidence"]:
                 dropped += 1
             elif changed is not None and f.get("line") not in changed.get(f["file"], set()):
                 dropped += 1
+            elif side and shown is not None and f.get("line") not in shown.get(
+                    r["index"], {}).get(f["file"], ()):
+                dropped += 1
             else:
+                if side:
+                    f["side"] = side
                 kept.append(f)
     return kept, dropped
 
@@ -135,7 +141,8 @@ def _previous(results: List[dict], previous: List[dict], chunk_files=None,
     shows the issue's lines, and `shown` decides."""
     status = {r["index"]: r.get("status") for r in results}
     holds = lambda i, path: chunk_files is None or path in chunk_files.get(i, ())
-    files = {p["id"]: p["file"] for p in previous}
+    # A removed HEAD location is not shown even if a new deletion has that line number.
+    files = {p["id"]: p["file"] for p in previous if p.get("pre") != "resolved"}
     spans = {p["id"]: range(p.get("lo", p["line"]), p.get("hi", p["line"]) + 1)
              for p in previous}
 
@@ -147,7 +154,7 @@ def _previous(results: List[dict], previous: List[dict], chunk_files=None,
             continue
         for p in r["output"].get("previous_findings", []):
             path = files.get(p["id"], "")
-            if p["id"] not in spans or not saw(r["index"], p["id"], path):
+            if p["id"] not in files or not saw(r["index"], p["id"], path):
                 continue
             if p["status"] == "resolved" and not (
                     r["status"] == "ok" and holds(r["index"], path)
@@ -237,14 +244,14 @@ def merge(results, cfg, previous, changed, no_targets, skipped=None, anchor=None
           closed: Optional[List[dict]] = None,
           shown: Optional[Dict[int, Dict[str, Set[int]]]] = None,
           recheck_only: Optional[Set[str]] = None, left_out: Optional[List[str]] = None,
-          cut: Optional[Iterable[str]] = None):
+          cut: Optional[Iterable[str]] = None, deleted_files: Optional[Dict[str, str]] = None):
     """The verdict of a run. A skipped or truncated file in `recheck_only` (a target only for
     rechecks) neither refuses `resolved` nor makes the run incomplete, unless a recheck item
     was left out (`left_out`, from `ledger.assign_recheck`): then every skipped or truncated
     file counts as today. `gaps` lists the skipped and truncated files that count. `cut` lists
     the files with a line too long for a chunk (cut in this run or earlier and still in the
     head): never an approval, but the run stays complete (the line counts as reviewed)."""
-    kept, dropped = _collect(results, cfg, changed, chunk_files)
+    kept, dropped = _collect(results, cfg, changed, chunk_files, deleted_files, shown)
     for f in kept:
         in_block = f.get("severity") in cfg["block_severities"]
         if anchor is not None:
@@ -305,5 +312,5 @@ def merge(results, cfg, previous, changed, no_targets, skipped=None, anchor=None
 def split_inline(findings, right_lines):
     inline, body = [], []
     for f in findings:
-        (inline if f["line"] in right_lines.get(f["file"], ()) else body).append(f)
+        (inline if not f.get("side") and f["line"] in right_lines.get(f["file"], ()) else body).append(f)
     return inline, body

@@ -139,7 +139,8 @@ Detection is content-based, not sha-based. The first run reviews the whole PR. T
 stores a "seen" set of line fingerprints (the changed line plus its neighbours). On each later run
 the kit diffs the PR against its base, and only hunks with lines whose fingerprint is not yet seen
 are sent to the model; the prompt lists them as "검토 대상 줄" (added lines) and "삭제 지점"
-(deletion anchors). Earlier findings are issues in a ledger: each one's line region is moved
+(deletion anchors in files that remain). A whole-file deletion uses "삭제 전 줄" (old
+line numbers) instead. Earlier findings are issues in a ledger: each HEAD region is moved
 to the new head with `git diff -U0` and re-checked (resolved/open/unclear) instead of being
 re-raised.
 
@@ -186,8 +187,12 @@ re-raised.
   chunks get about 27 min each; 40 chunks about 11 min with about 8.5 min of exploring, so such a PR
   is not reviewed in depth. A chunk with under 60 s left before the deadline is not started: it
   ends `incomplete` with `deadline`.
-- If the file with a previous blocking finding is dropped from the PR (reverted or deleted), the
-  finding is resolved and the review is approved without an LLM call. Renames across pushes are
+- If a file is reverted or removed, an issue in its old code is resolved. Deleting a file
+  from the base is itself a review target. The reviewer checks the removal against the current
+  callers and configuration, not the quality of code that no longer exists. Findings caused by
+  that deletion stay open until rechecked, waived or the deletion is reverted. They appear in
+  the body as `삭제 전` (old line) or `파일 삭제` (empty file); the snapshot records
+  `side: LEFT` or `side: FILE`. Renames across pushes are
   followed; code moved to another file is not (the issue becomes an orphan, see above), and
   code moved inside a file is followed only for open issues.
 
